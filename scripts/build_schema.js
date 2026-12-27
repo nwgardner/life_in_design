@@ -41,8 +41,15 @@ for (const t of Object.values(TABLES)) {
   L.push('');
 }
 
-L.push(`-- Invite list. Only emails listed here can create an account during the alpha.`);
-L.push(`-- Add someone: insert into public.invites (email) values ('person@example.com');`);
+L.push(`-- Sign-up is open to anyone. To close it again (say, while you sort out costs), run:`);
+L.push(`--   update public.signup_settings set invite_only = true;`);
+L.push(`-- Then only emails in public.invites can create an account; people who already have one can always sign in.`);
+L.push(`create table if not exists public.signup_settings (\n  id boolean primary key default true check (id),\n  invite_only boolean not null default false\n);`);
+L.push(`insert into public.signup_settings (id) values (true) on conflict (id) do nothing;`);
+L.push(`alter table public.signup_settings enable row level security;`);
+L.push(`revoke all on public.signup_settings from anon, authenticated;`);
+L.push('');
+L.push(`-- Invite list, used only while invite_only is on. Add someone: insert into public.invites (email) values ('person@example.com');`);
 L.push(`create table if not exists public.invites (\n  email text primary key,\n  note text not null default '',\n  invited_at timestamptz not null default now()\n);`);
 L.push(`alter table public.invites enable row level security;`);
 L.push(`revoke all on public.invites from anon, authenticated;`);
@@ -50,8 +57,9 @@ L.push('');
 L.push(`create or replace function public.enforce_invite() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if not exists (select 1 from public.invites i where lower(i.email) = lower(new.email)) then
-    raise exception 'Life in Design is invite-only during the alpha.';
+  if coalesce((select s.invite_only from public.signup_settings s limit 1), false)
+     and not exists (select 1 from public.invites i where lower(i.email) = lower(new.email)) then
+    raise exception 'Life in Design is not taking new sign-ups just now.';
   end if;
   return new;
 end;
@@ -74,6 +82,20 @@ ${parts.join(',\n')}
 $$;`);
 L.push(`revoke all on function public.my_snapshot(text) from public, anon;`);
 L.push(`grant execute on function public.my_snapshot(text) to authenticated;`);
+L.push('');
+
+L.push(`-- Deleting your account from inside the app (App Store rule 5.1.1(v)). Removes the sign-in itself;`);
+L.push(`-- every table's user_id references auth.users on delete cascade, so the whole design goes with it.`);
+L.push(`create or replace function public.delete_my_account() returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := (select auth.uid());
+begin
+  if me is null then raise exception 'Please sign in again.'; end if;
+  delete from auth.users where id = me;
+end;
+$$;`);
+L.push(`revoke all on function public.delete_my_account() from public, anon;`);
+L.push(`grant execute on function public.delete_my_account() to authenticated;`);
 L.push('');
 
 const out = path.join(__dirname, '..', 'supabase', 'schema.sql');

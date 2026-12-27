@@ -12,7 +12,9 @@ if (missing.length) console.warn('Missing environment variables: ' + missing.joi
 const config = {
   supabaseUrl: env.SUPABASE_URL || '',
   supabaseAnonKey: env.SUPABASE_ANON_KEY || '',
-  coachPerHour: Number(env.COACH_CALLS_PER_HOUR) || 60
+  coachPerHour: Number(env.COACH_CALLS_PER_HOUR) || 60,
+  coachPerDay: Number(env.COACH_CALLS_PER_DAY) || 200,
+  supportEmail: /^[^@\s<>"]+@[^@\s<>"]+$/.test(env.SUPPORT_EMAIL || '') ? env.SUPPORT_EMAIL : ''
 };
 const app = createApp({
   config,

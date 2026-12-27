@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{TITLE}} · Life in Design</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Nunito+Sans:wght@400..700&display=swap">
+<style>
+:root{--paper:#F5F2EB;--ink:#2C302E;--muted:#65675F;--rule:#D4CDC3;--accent:#525B44;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--paper:#1B1E1C;--ink:#ECE7DD;--muted:#A9A69C;--rule:#3E433E;--accent:#AEBB98}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.65 'Nunito Sans',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:720px;margin:0 auto;padding:calc(32px + env(safe-area-inset-top,0px)) 20px calc(56px + env(safe-area-inset-bottom,0px))}
+h1,h2{font-family:Fraunces,Georgia,serif;font-weight:500;line-height:1.2}
+h1{font-size:2.1rem;margin:.2em 0 .1em}
+h2{font-size:1.3rem;margin:1.8em 0 .4em}
+p,li{max-width:66ch}
+a{color:var(--accent)}
+.eyebrow{font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0}
+.muted{color:var(--muted);font-size:.92rem}
+nav{display:flex;gap:18px;flex-wrap:wrap;border-top:1px solid var(--rule);margin-top:48px;padding-top:16px;font-size:.92rem}
+</style>
+</head>
+<body>
+<main>
+<p class="eyebrow">Life in Design</p>
+{{BODY}}
+<nav><a href="/">Open the app</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/support">Support</a></nav>
+</main>
+</body>
+</html>

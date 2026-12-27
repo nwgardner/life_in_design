@@ -1,4 +1,4 @@
-// Checks supabase/schema.sql in a real Postgres engine: own-rows isolation, the invite gate, grants and the snapshot.
+// Checks supabase/schema.sql in a real Postgres engine: own-rows isolation, the sign-up switch, account deletion, grants and the snapshot.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -14,11 +14,18 @@ async function fails(p) { try { await p; return null; } catch (e) { return e.mes
   ok(true, 'schema runs, and runs again without errors');
 
   const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
-  let e = await fails(db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [A]));
-  ok(e && /invite-only/.test(e), 'sign-up without an invite is refused');
-  await db.exec(`insert into public.invites (email) values ('Nate@Example.com'), ('friend@example.com')`);
   await db.query(`insert into auth.users (id, email) values ($1, 'nate@example.com'), ($2, 'friend@example.com')`, [A, B]);
-  ok(true, 'invited emails can sign up (case-insensitive)');
+  ok(true, 'anyone can sign up while sign-up is open');
+  await db.exec(`update public.signup_settings set invite_only = true`);
+  const C = '33333333-3333-4333-8333-333333333333';
+  let e = await fails(db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [C]));
+  ok(e && /not taking new sign-ups/.test(e), 'with invite_only on, sign-up without an invite is refused');
+  await db.exec(`insert into public.invites (email) values ('Stranger@Example.com')`);
+  await db.query(`insert into auth.users (id, email) values ($1, 'stranger@example.com')`, [C]);
+  ok(true, 'with invite_only on, invited emails can still sign up (case-insensitive)');
+  await db.exec(`update public.signup_settings set invite_only = false`);
+  await db.exec(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8'));
+  ok(!(await db.query(`select invite_only from public.signup_settings`)).rows[0].invite_only, 're-running the schema keeps the sign-up setting as it is');
 
   await asUser(db, A, (tx) => tx.query(`insert into public.profiles (name) values ('Nate')`));
   const own = await asUser(db, A, (tx) => tx.query(`select user_id from public.profiles`));
@@ -48,8 +55,16 @@ async function fails(p) { try { await p; return null; } catch (e) { return e.mes
   e = await fails(asUser(db, null, (tx) => tx.query(`select public.my_snapshot('')`)));
   ok(e && /permission denied/.test(e), 'anonymous visitors cannot call the snapshot');
 
-  await db.query(`delete from auth.users where id = $1`, [B]);
+  e = await fails(asUser(db, null, (tx) => tx.query(`select public.delete_my_account()`)));
+  ok(e && /permission denied/.test(e), 'anonymous visitors cannot call account deletion');
+  e = await fails(asUser(db, A, (tx) => tx.query(`select * from public.signup_settings`)));
+  ok(e && /permission denied/.test(e), 'signed-in people cannot read or change the sign-up setting');
+  await asUser(db, B, (tx) => tx.query(`select public.delete_my_account()`));
   const gone = await db.query(`select count(*)::int n from public.journal_entries`);
-  ok(gone.rows[0].n === 0, "deleting an account deletes that person's data");
+  const left = await db.query(`select id from auth.users order by email`);
+  ok(gone.rows[0].n === 0, "deleting your account from the app deletes your design");
+  ok(left.rows.length === 2 && !left.rows.some((r) => r.id === B), 'deleting your account removes only your own sign-in');
+  const keep = (await asUser(db, A, (tx) => tx.query(`select count(*)::int n from public.profiles`))).rows[0].n;
+  ok(keep === 1, "someone else's design is untouched");
   console.log('database checks passed');
 })().catch((e) => { console.error(e.message); process.exit(1); });

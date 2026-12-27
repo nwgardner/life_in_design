@@ -21,7 +21,7 @@ function supabaseStub(db) {
     const uid = tok && tok[1].startsWith('token-') ? tok[1].slice(6) : null;
     try {
       if (url.pathname === '/auth/v1/otp' && req.method === 'POST') {
-        // A magic-link request: GoTrue creates the user if needed, which the invite trigger may refuse.
+        // A code or magic-link request: GoTrue creates the user if needed, which the sign-up switch may refuse.
         const b = JSON.parse((await readBody(req)) || '{}');
         calls.otp = (calls.otp || []).concat([b]);
         const known = await db.query('select id from auth.users where lower(email) = lower($1)', [b.email]);
@@ -30,6 +30,23 @@ function supabaseStub(db) {
           catch (e) { return json(500, { code: 500, error_code: 'unexpected_failure', msg: 'Database error saving new user' }); }
         }
         return json(200, {});
+      }
+      // Typing the emailed code: the stand-in accepts 123456 for an account that asked for one.
+      const session = (u) => ({ access_token: 'token-' + u.id, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'refresh-' + u.id,
+        user: { id: u.id, email: u.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-11-04T00:00:00Z' } });
+      if (url.pathname === '/auth/v1/verify' && req.method === 'POST') {
+        const b = JSON.parse((await readBody(req)) || '{}');
+        (calls.verify = calls.verify || []).push(b);
+        const u = (await db.query('select id, email from auth.users where lower(email) = lower($1)', [b.email])).rows[0];
+        if (!u || b.token !== '123456' || b.type !== 'email') return json(403, { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' });
+        return json(200, session(u));
+      }
+      // A password sign-in, as an App Review account would use: the stand-in password is let-me-in-1.
+      if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
+        const b = JSON.parse((await readBody(req)) || '{}');
+        const u = (await db.query('select id, email from auth.users where lower(email) = lower($1)', [b.email])).rows[0];
+        if (!u || b.password !== 'let-me-in-1') return json(400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
+        return json(200, session(u));
       }
       if (url.pathname === '/auth/v1/logout') { res.writeHead(204); return res.end(); }
       if (url.pathname === '/auth/v1/user') {
@@ -42,6 +59,10 @@ function supabaseStub(db) {
         calls.snapshots++;
         const r = await asUser(db, uid, (tx) => tx.query('select public.my_snapshot($1) s', [body.ctx || '']));
         return json(200, r.rows[0].s);
+      }
+      if (url.pathname === '/rest/v1/rpc/delete_my_account') {
+        await asUser(db, uid, (tx) => tx.query('select public.delete_my_account()'));
+        res.writeHead(204); return res.end();
       }
       const m = /^\/rest\/v1\/([a-z_]+)$/.exec(url.pathname);
       if (m && req.method === 'POST' && /merge-duplicates/.test(req.headers.prefer || '')) {

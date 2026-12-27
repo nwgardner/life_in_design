@@ -514,7 +514,8 @@ var LID = (function () {
     return { nudges: p.nudges !== false, email: p.email !== false, types: types, lastEmailAt: p.lastEmailAt || '',
       guideSeen: p.guideSeen === true, premiseHeard: p.premiseHeard === true, focus: p.focus || '', entry: p.entry || '',
       seenRelease: p.seenRelease || '', explored: Array.isArray(p.explored) ? p.explored : [],
-      badges: p.badges && typeof p.badges === 'object' && !Array.isArray(p.badges) ? p.badges : {} };
+      badges: p.badges && typeof p.badges === 'object' && !Array.isArray(p.badges) ? p.badges : {},
+      aiConsent: typeof p.aiConsent === 'string' ? p.aiConsent : '' };
   }
   function savePrefs(d, a) {
     var cur = getPrefs(mine(d, 'Users', a.userId)[0]);
@@ -532,7 +533,9 @@ var LID = (function () {
       explored: cur.explored.concat([].concat(next.explore || []).map(function (k) { return String(k).slice(0, 60); })
         .filter(function (k, i, all) { return k && cur.explored.indexOf(k) < 0 && all.indexOf(k) === i; })).slice(-100),
       // Badges, once earned, stay earned, with the day they were first noticed.
-      badges: (function () { var b = Object.assign({}, cur.badges); [].concat(next.award || []).forEach(function (k) { k = String(k).slice(0, 40); if (BADGE_KEYS[k] && !b[k]) b[k] = now().slice(0, 10); }); return b; })()
+      badges: (function () { var b = Object.assign({}, cur.badges); [].concat(next.award || []).forEach(function (k) { k = String(k).slice(0, 40); if (BADGE_KEYS[k] && !b[k]) b[k] = now().slice(0, 10); }); return b; })(),
+      // Permission to send what the person shares to the AI provider: the moment it was given, or '' once withdrawn.
+      aiConsent: next.aiConsent !== undefined ? (next.aiConsent ? (cur.aiConsent || now()) : '') : cur.aiConsent
     };
     var patch = { Prefs: JSON.stringify(merged) };
     if (next.focus) patch.CurrentFocus = /^element:/.test(next.focus) ? next.focus.slice(8) : 'Core Beliefs Exploration';

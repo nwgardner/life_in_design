@@ -15,7 +15,6 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   console.log('Hosted server');
   const db = await freshDb();
   const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
-  await db.exec(`insert into public.invites (email) values ('nate@example.com'), ('friend@example.com')`);
   await db.query(`insert into auth.users (id, email) values ($1, 'nate@example.com'), ($2, 'friend@example.com')`, [A, B]);
 
   const supa = supabaseStub(db), cl = claudeStub();
@@ -52,6 +51,17 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   ok(r.status === 200 && /<!doctype html>/i.test(page) && /supabase-js@2\.118\.0/.test(page), 'the app page is served with the pinned sign-in library');
   ok(/frame-ancestors 'none'/.test(r.headers.get('content-security-policy')) && r.headers.get('content-security-policy').includes(config.supabaseUrl), 'the page has a content security policy that allows only Supabase');
   ok(!/Watts/.test(page), 'the page never carries the voice note');
+  for (const p of ['privacy', 'terms', 'support']) {
+    r = await fetch(APP + '/' + p); const t = await r.text();
+    ok(r.status === 200 && /<h1>/.test(t) && !/Watts/.test(t), 'the ' + p + ' page is served for the app stores');
+  }
+  r = await fetch(APP + '/privacy'); ok(/Anthropic/.test(await r.text()), 'the privacy policy names the AI provider');
+
+  // the iPhone app calls the server from its own origin
+  r = await fetch(APP + '/api/getState', { method: 'OPTIONS', headers: { Origin: 'capacitor://localhost', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type' } });
+  ok(r.status === 204 && r.headers.get('access-control-allow-origin') === 'capacitor://localhost' && /authorization/i.test(r.headers.get('access-control-allow-headers')), 'the iPhone app may call the server');
+  r = await fetch(APP + '/api/getState', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } });
+  ok(!r.headers.get('access-control-allow-origin'), 'other websites may not');
 
   // auth
   ok((await call('getState', {})).status === 401, 'no sign-in, no data');
@@ -62,6 +72,11 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   const u = await must('createUser', { name: 'Nate', whatBrought: 'Scattered', pressing: 'Should I take the new role?', is18: true, userId: B });
   ok(u.UserID === A && u.Email === 'nate@example.com', 'the design belongs to the signed-in account, whatever id the browser sends');
   ok((await call('createUser', { name: 'Again', is18: true }, A)).status === 409, 'a second design for the same account is refused');
+  const noConsent = await call('coach', { context: 'begin', mode: 'open' }, A);
+  ok(noConsent.status === 403 && /permission/.test(noConsent.error) && cl.seen.length === 0, 'nothing reaches the AI before the person agrees to it');
+  await must('savePrefs', { prefs: { aiConsent: true } });
+  const given = JSON.parse((await db.query(`select prefs from public.profiles where user_id = $1`, [A])).rows[0].prefs).aiConsent;
+  ok(/^\d{4}-\d{2}-\d{2}T/.test(given), 'agreeing records when permission was given');
   const sess = await must('startSession');
   let st = await must('getState');
   ok(st.parked.length === 1, 'the pressing problem is parked');
@@ -129,6 +144,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   const sB = await call('getState', { userId: A }, B);
   ok(/No design found/.test(sB.error), "another person cannot reach Nate's design, even by sending his id");
   await must('createUser', { name: 'Friend', is18: true }, B);
+  await must('savePrefs', { prefs: { aiConsent: true } }, B);
   const fB = await must('getState', {}, B);
   ok(fB.user.Name === 'Friend' && fB.design.length === 0 && fB.journal.length === 0 && fB.goals.length === 0 && fB.experiences.length === 0, 'each person sees only their own design');
   const rowsA = await db.query(`select count(*)::int n from public.journal_entries where user_id = $1`, [A]);
@@ -143,7 +159,15 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   const badSrv = await listen(badKey);
   const br = await fetch(base(badSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + B }, body: JSON.stringify({ args: { context: 'explore:Career', mode: 'open' } }) });
   ok(/ANTHROPIC_API_KEY/.test(await br.text()), 'a wrong Claude key gives a clear setup message');
+  const daily = createApp({ config: Object.assign({}, config, { coachPerHour: 99, coachPerDay: 2 }), supabase: createSupabase({ url: config.supabaseUrl, anonKey: 'anon-key' }), ask: createClaude({ apiKey: 'test-key', model: 'm', baseUrl: base(clSrv) }) });
+  const dSrv = await listen(daily);
+  const dCall = () => fetch(base(dSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + B }, body: JSON.stringify({ args: { context: 'explore:Career', mode: 'open' } }) });
+  await (await dCall()).text(); await (await dCall()).text();
+  const third = await dCall();
+  ok(third.status === 429 && /today's limit/.test((await third.json()).error), 'coaching calls are also capped per person per day');
+  await must('savePrefs', { prefs: { aiConsent: false } }, B);
+  ok((await call('coach', { context: 'explore:Career', mode: 'open' }, B)).status === 403, 'withdrawing permission stops MAIA until it is given again');
 
   console.log('server checks passed · snapshots', supa.calls.snapshots, '· upserts', supa.calls.upserts);
-  [supaSrv, clSrv, appSrv, badSrv].forEach((s) => s.close());
+  [supaSrv, clSrv, appSrv, badSrv, dSrv].forEach((s) => s.close());
 })().catch((e) => { console.error(e.stack || e.message); process.exit(1); });
