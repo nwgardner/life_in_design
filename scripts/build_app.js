@@ -1,6 +1,6 @@
 // Builds the interface for the iPhone (and later Android) app into dist/app, for Capacitor to copy into Xcode.
-// Usage: npm run build:app          (talks to the live server)
-//        LID_API_BASE=https://app.example.com npm run build:app
+// Usage: npm run build:app          (talks to https://maia.am)
+//        LID_API_BASE=https://life-in-design.onrender.com npm run build:app   (another server)
 // The app loads the same page as the website, from the device, and calls the server at LID_API_BASE.
 // Its public Supabase settings come from that server's /config.js (or LID_SUPABASE_URL and LID_SUPABASE_ANON_KEY),
 // so nothing secret, and nothing that changes per server, is ever written into the repo.
@@ -10,7 +10,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'dist', 'app');
-const API = (process.env.LID_API_BASE || 'https://life-in-design.onrender.com').replace(/\/+$/, '');
+const API = (process.env.LID_API_BASE || 'https://maia.am').replace(/\/+$/, '');
 if (!/^https:\/\/[^/]+$/.test(API)) throw new Error('LID_API_BASE must be an https:// address with no path, like https://app.example.com');
 
 async function publicConfig() {

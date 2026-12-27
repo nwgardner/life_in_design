@@ -2,13 +2,13 @@
 
 Three pieces, in this order: point your domain at Render, get Supabase ready for anyone to sign up, then build the iPhone app in Xcode and send it to the App Store. Nothing secret goes in the repo at any step.
 
-Throughout, `yourdomain.com` stands for the domain you bought.
+The app's domain is `maia.am`.
 
 ## 1. Point your GoDaddy domain at Render
 
 **In Render** (your `life-in-design` service → **Settings** → **Custom Domains**):
 
-1. **Add Custom Domain** → enter `yourdomain.com`. Render adds `www.yourdomain.com` for you and redirects one to the other.
+1. **Add Custom Domain** → enter `maia.am`. Render adds `www.maia.am` for you and redirects one to the other.
 2. Leave the page open: it shows the records it expects and a **Verify** button.
 
 **In GoDaddy** (**My Products** → your domain → **DNS** → **DNS Records**):
@@ -25,8 +25,8 @@ Also check **Forwarding** on the same page is off for the domain. GoDaddy has no
 
 **Then, in Supabase** (**Authentication** → **URL Configuration**):
 
-- **Site URL:** `https://yourdomain.com`
-- **Redirect URLs:** add `https://yourdomain.com/**` and `https://www.yourdomain.com/**` (keep the `onrender.com` one for now).
+- **Site URL:** `https://maia.am`
+- **Redirect URLs:** add `https://maia.am/**` and `https://www.maia.am/**` (keep the `onrender.com` one for now).
 
 **And in Render** (**Environment**): add `SUPPORT_EMAIL` with the address people can write to. The privacy policy, terms and support pages (`/privacy`, `/terms`, `/support`) show it, and the App Store needs those pages.
 
@@ -56,7 +56,7 @@ People who already have an account can always sign in.
 
    Subject: "Your Life in Design sign-in code".
 
-**An email sender on your domain.** Supabase's built-in sender only reaches members of your Supabase team, so open sign-up needs a real one. With a domain, the most reliable choice is a sender like **Resend** or **Postmark**: verify `yourdomain.com` there (it gives you a few DNS records to add in GoDaddy), then enter its SMTP details under **Authentication** → **Emails** → **SMTP Settings**, with a sender like `hello@yourdomain.com`. Then check **Authentication** → **Rate Limits** and raise the emails-per-hour limit to suit the traffic you expect.
+**An email sender on your domain.** Supabase's built-in sender only reaches members of your Supabase team, so open sign-up needs a real one. With a domain, the most reliable choice is a sender like **Resend** or **Postmark**: verify `maia.am` there (it gives you a few DNS records to add in GoDaddy), then enter its SMTP details under **Authentication** → **Emails** → **SMTP Settings**, with a sender like `hello@maia.am`. Then check **Authentication** → **Rate Limits** and raise the emails-per-hour limit to suit the traffic you expect.
 
 **Keeping costs in hand.** Each person can have 60 coaching replies an hour and 200 a day (`COACH_CALLS_PER_HOUR`, `COACH_CALLS_PER_DAY` in Render). Set a monthly spend limit on the Anthropic workspace that holds the app's key. Move Render to a paid instance, so the app never sleeps: a reviewer who waits a minute for a cold start will reject it.
 
@@ -79,16 +79,16 @@ The app is the same interface as the website, bundled inside a native iPhone app
 **Each time you build:**
 
 ```sh
-LID_API_BASE=https://yourdomain.com npm run ios
+npm run ios
 ```
 
-This builds the interface into `dist/app` (reading the public Supabase settings from your server's `/config.js`), copies it into the Xcode project, and opens Xcode. Leave out `LID_API_BASE` to use `https://life-in-design.onrender.com`.
+This builds the interface into `dist/app` (reading the public Supabase settings from `https://maia.am/config.js`), copies it into the Xcode project, and opens Xcode. To point a build at another server, put `LID_API_BASE=https://…` before the command.
 
 **In Xcode:**
 
 1. Select **App** in the left sidebar, then the **App** target → **Signing & Capabilities**.
 2. Tick **Automatically manage signing** and choose your **Team** (your personal developer account).
-3. **Bundle Identifier** is `com.nwgardner.lifeindesign`. You can change it now (also change `appId` in `capacitor.config.json`), but not after the first upload to App Store Connect.
+3. **Bundle Identifier** is `am.maia.app`, matching the domain. It can't change after the first upload to App Store Connect.
 4. Pick an iPhone simulator at the top and press **Run** (▶). To run on your own iPhone, plug it in, choose it, and turn on **Developer Mode** on the phone when asked.
 
 **Send it to App Store Connect:**
@@ -102,8 +102,8 @@ This builds the interface into `dist/app` (reading the public Supabase settings 
 
 | Field | What to enter |
 |---|---|
-| Privacy Policy URL | `https://yourdomain.com/privacy` |
-| Support URL | `https://yourdomain.com/support` |
+| Privacy Policy URL | `https://maia.am/privacy` |
+| Support URL | `https://maia.am/support` |
 | Category | Lifestyle (Health & Fitness invites medical scrutiny) |
 | Age rating | Answer the questionnaire honestly; the app is for adults, so aim for 18+ |
 | App Privacy | Data collected, all **linked to the user**, used for **App Functionality**, **not** used for tracking: *Contact Info → Email Address*; *User Content → Other User Content* (the design and conversations). No tracking, no ads, no analytics. |
@@ -112,7 +112,7 @@ This builds the interface into `dist/app` (reading the public Supabase settings 
 
 **App Review notes and a demo account.** Reviewers can't receive your sign-in emails, so give them a password account:
 
-1. Supabase → **Authentication** → **Users** → **Add user** → **Create new user**: an email such as `review@yourdomain.com`, a strong password, and **Auto Confirm User** ticked.
+1. Supabase → **Authentication** → **Users** → **Add user** → **Create new user**: an email such as `review@maia.am`, a strong password, and **Auto Confirm User** ticked.
 2. In App Store Connect, under **App Review Information**, tick **Sign-in required** and enter that email and password. On the sign-in screen, the reviewer taps **Have a password?**.
 3. Notes for the reviewer, for example: "Life in Design is a personal coaching app. MAIA, the coach, writes replies with Anthropic's Claude; the app asks permission before sending anything to it (5.1.2(i)). Accounts can be deleted under You → Delete my account. Daily reminders are under You. MAIA is a coach, not a therapist, and points people in crisis to 988."
 
