@@ -4,7 +4,8 @@ A responsive web app that coaches a person through Nate Gardner's Life in Design
 
 It runs three ways from the same code:
 
-- **Hosted alpha** (current): a Node server on Render, with Supabase for accounts and data. Invite-only, sign-in by emailed link, each person able to see only their own design. Setup: [docs/alpha-setup.md](docs/alpha-setup.md).
+- **Hosted** (current): a Node server on Render, with Supabase for accounts and data. Open sign-up, sign-in by a one-time emailed code, each person able to see only their own design. Setup: [docs/alpha-setup.md](docs/alpha-setup.md).
+- **iPhone app**: the same interface inside a native app built with Capacitor (`ios/`), calling the hosted server. Domain, Xcode and App Store steps: [docs/app-store.md](docs/app-store.md).
 - **Google Apps Script** (v1): the Google Sheet as the database, as described below.
 - **Preview**: the front end alone, saving to the browser, with Claude answering through claude.ai.
 
@@ -20,12 +21,16 @@ It runs three ways from the same code:
 | `src/` | Editable source: `shared.js` (the coaching engine), `backend.gs.js` (Apps Script server), `ui.html` (front end), `guide.md` (coach instructions) |
 | `server/` | The hosted alpha's web server: sign-in checks, the engine over each person's rows, Claude streaming. No third-party packages. |
 | `supabase/` | `migrations/` (applied by Supabase's GitHub integration on every change to `main`), `schema.sql` (the full current schema, generated from `framework.json`) and `config.toml` |
-| `render.yaml` | Render Blueprint for the alpha |
+| `render.yaml` | Render Blueprint for the server |
+| `ios/`, `capacitor.config.json` | The iPhone app's Xcode project. `npm run ios` builds the interface into `dist/app`, copies it in and opens Xcode |
+| `assets/` | The app icon (`icon.svg`); `npm run icons` renders it and the launch image into the Xcode project |
+| `src/pages/` | Privacy policy, terms and support pages, served at `/privacy`, `/terms` and `/support` |
 | `framework.json` | The 9 elements, 14 belief areas, 7 lenses, 10 tests and the database schema |
 | `dist/` | Built files: `web/index.html` and `server/engine.js` for the alpha, `apps-script/Code.gs` and `apps-script/Index.html` for Apps Script, and `preview.html` |
 | `test/` | Backend simulation and browser walkthroughs |
 | `build_sheet.py` | Builds a fresh copy of the Google Sheet database |
 | `docs/alpha-setup.md` | Step-by-step setup for Supabase and Render |
+| `docs/app-store.md` | Your domain, open sign-up, and the iPhone app from Xcode to the App Store |
 | `docs/roadmap.md` | Decisions and what comes next |
 
 Run `npm run build` after editing anything in `src/` or `framework.json` (it also regenerates `supabase/schema.sql`), and `npm test` before committing. `npm run test:ui` drives the hosted app in a browser and needs Playwright.
@@ -86,6 +91,15 @@ The framework stays at the core; these are supplements the coach draws on to gui
 - **The v1 score** (Design page, Badges): exploration up to 10 points (three areas), each element 9 for a draft and 1 more once approved. Version one is complete with all nine drafted on at least one chosen belief.
 - **Badges** in six paths, each with a Pebble, a Stone and a Cairn: *The First Design*, *The Living Design* (revisions and reviews), *Awareness* (areas explored, tests, journal), *Expansion* (goals reached, experiences lived, skills gained, the life-long reflection), *Congruence* (reviews, guidance taken on, how much of the What traces to the Why) and *Rhythm* (weeks spent with the design). Badges are worked out from the design itself and kept, once earned, with their date in the person's settings. New ones are celebrated with a quiet note and a mark on the Badges tab.
 - **Inputs, used actively.** MAIA is told to bring a relevant result, goal and its obstacle, hoped-for experience, journal theme or skill into the conversation when it bears on the moment, and to notice where Inputs and the design pull against each other.
+
+## Open sign-up and the App Store
+
+- **Anyone can sign up.** A switch in the database (`public.signup_settings.invite_only`) closes sign-up again; the invite list then decides who may join.
+- **Sign-in by a one-time code** from email, which works inside the iPhone app; the web also accepts the link in the same email. A password option ("Have a password?") exists for accounts given one, such as App Review's.
+- **Permission before AI.** Before the first conversation, a screen says what goes to Anthropic and asks to allow it (Apple 5.1.2(i)). The server refuses coaching without it; it can be withdrawn under *You*.
+- **Delete my account** under *You* removes the sign-in and the whole design (Apple 5.1.1(v)), through a database function that deletes only the caller.
+- **Limits:** 60 coaching replies per person per hour and 200 per day.
+- **In the iPhone app:** a daily reminder on the device (it never shows anything from the design), light haptics, and the server called across origins (`capacitor://localhost` is allowed by CORS).
 
 ## Look and feel
 
@@ -170,7 +184,8 @@ The engine (`src/shared.js`) is one piece of code shared by the backend and the 
 npm run build                # everything in dist/, plus supabase/schema.sql
 npm run db:migration -- name # record a schema change as a new Supabase migration
 npm test                     # migrations current, engine (60 checks), database rules in Postgres (15), hosted server end to end (25)
-npm run test:ui              # hosted app in a browser with the real Supabase sign-in library
+npm run test:ui              # hosted app in a browser with the real Supabase sign-in library, then the iPhone app's bundle
+npm run ios                  # (on a Mac) build the app bundle, sync it into Xcode and open the project
 node test/gas_sim.js         # full journey + Phase A against a mock Sheet and fake Claude (60 checks)
 python3 test/ui_smoke.py     # browser walkthrough at desktop and phone width
 python3 test/ui_phaseA.py    # Phase A walkthrough: tests, journal, learning, review, accept/adapt/decline, notifications

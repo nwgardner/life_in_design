@@ -25,6 +25,11 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
   const userCache = new Map();
   const coachCalls = new Map();
   const perHour = config.coachPerHour || 60;
+  const perDay = config.coachPerDay || 200;
+  const requireConsent = config.requireAiConsent !== false;
+  // The iPhone and Android apps load the interface from the device and call this server from these origins.
+  const appOrigins = new Set(['capacitor://localhost', 'ionic://localhost', 'https://localhost', 'http://localhost'].concat(config.extraOrigins || []));
+  const pagesDir = path.join(ROOT, 'src', 'pages');
 
   async function authenticate(req) {
     const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
@@ -39,13 +44,15 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
     return { token, user };
   }
 
+  // Returns '' when the call may go ahead, or which limit it hit.
   function allowCoach(userId) {
     const t = now();
-    const list = (coachCalls.get(userId) || []).filter((x) => t - x < 3600 * 1000);
-    if (list.length >= perHour) { coachCalls.set(userId, list); return false; }
-    list.push(t);
+    const list = (coachCalls.get(userId) || []).filter((x) => t - x < 24 * 3600 * 1000);
     coachCalls.set(userId, list);
-    return true;
+    if (list.filter((x) => t - x < 3600 * 1000).length >= perHour) return 'hour';
+    if (list.length >= perDay) return 'day';
+    list.push(t);
+    return '';
   }
 
   // Errors the engine raises are about what the person asked for (a locked element, a missing field): 400s.
@@ -65,6 +72,33 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
       }
       for (const g of groups.values()) await supabase.upsert(token, sheet, g.rows, g.cols);
     }
+  }
+
+  function cors(req, res) {
+    const origin = req.headers.origin;
+    if (!origin || !appOrigins.has(origin)) return false;
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    return true;
+  }
+
+  // Privacy policy, terms and support: short pages the app stores link to.
+  function page(res, name) {
+    const file = path.join(pagesDir, name + '.html');
+    if (!fs.existsSync(file)) return send(res, 404, { error: 'Not found.' });
+    const email = config.supportEmail ? '<a href="mailto:' + config.supportEmail + '">' + config.supportEmail + '</a>' : 'the support address listed on our App Store page';
+    const body = fs.readFileSync(file, 'utf8');
+    const title = (/<h1>([^<]+)<\/h1>/.exec(body) || [])[1] || 'Life in Design';
+    const html = fs.readFileSync(path.join(pagesDir, '_layout.html'), 'utf8').replace('{{TITLE}}', title).replace('{{BODY}}', () => body)
+      .replace(/\{\{SUPPORT_EMAIL\}\}/g, email).replace(/\{\{UPDATED\}\}/g, config.policyDate || '2026-12-26');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+    });
+    return res.end(html);
   }
 
   function send(res, status, body, headers) {
@@ -116,8 +150,15 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
       return send(res, 200, { result: JSON.parse(JSON.stringify(result === undefined ? null : result)) });
     }
 
-    if (!allowCoach(auth.user.id)) {
-      return send(res, 429, { error: "You've reached this alpha's hourly limit for coaching. Take a breath and come back in a little while." });
+    // MAIA's replies are written by an outside AI provider, so nothing goes to it before the person agrees.
+    if (requireConsent && !LID.getPrefs(store.rows('Users')[0]).aiConsent) {
+      return send(res, 403, { error: 'MAIA needs your permission before your words are sent to the AI that writes its replies.', code: 'ai_consent' });
+    }
+    const limit = allowCoach(auth.user.id);
+    if (limit) {
+      return send(res, 429, { error: limit === 'hour'
+        ? "You've reached the hourly limit for coaching. Take a breath and come back in a little while."
+        : "You've reached today's limit for coaching. Let today's reflections settle, and MAIA will be here tomorrow." });
     }
     const prepared = run(() => LID.coachPrepare(store, args));
     await flush(auth.token, store);
@@ -167,7 +208,10 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
         });
         return res.end(html());
       }
+      if (req.method === 'GET' && /^\/(privacy|terms|support)\/?$/.test(url.pathname)) return page(res, url.pathname.replace(/\//g, ''));
       const m = /^\/api\/([A-Za-z]+)$/.exec(url.pathname);
+      if (m) cors(req, res);
+      if (m && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
       if (m && req.method === 'POST') return await handleApi(req, res, m[1]);
       return send(res, 404, { error: 'Not found.' });
     } catch (e) {

@@ -1,0 +1,23 @@
+{
+  "appId": "com.nwgardner.lifeindesign",
+  "appName": "Life in Design",
+  "webDir": "dist/app",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#F5F2EB"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "launchAutoHide": true,
+      "backgroundColor": "#F5F2EB",
+      "showSpinner": false
+    },
+    "Keyboard": {
+      "resize": "native"
+    },
+    "LocalNotifications": {
+      "iconColor": "#525B44"
+    }
+  }
+}

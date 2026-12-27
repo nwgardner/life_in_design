@@ -6,3 +6,5 @@ test/shots/
 .env
 .env.*
 .DS_Store
+dist/app/
+ios/App/CapApp-SPM/symlinks/

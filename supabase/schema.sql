@@ -495,8 +495,18 @@ create policy own_rows on public.life_experiences for all to authenticated
 revoke all on public.life_experiences from anon, authenticated;
 grant select, insert, update on public.life_experiences to authenticated;
 
--- Invite list. Only emails listed here can create an account during the alpha.
--- Add someone: insert into public.invites (email) values ('person@example.com');
+-- Sign-up is open to anyone. To close it again (say, while you sort out costs), run:
+--   update public.signup_settings set invite_only = true;
+-- Then only emails in public.invites can create an account; people who already have one can always sign in.
+create table if not exists public.signup_settings (
+  id boolean primary key default true check (id),
+  invite_only boolean not null default false
+);
+insert into public.signup_settings (id) values (true) on conflict (id) do nothing;
+alter table public.signup_settings enable row level security;
+revoke all on public.signup_settings from anon, authenticated;
+
+-- Invite list, used only while invite_only is on. Add someone: insert into public.invites (email) values ('person@example.com');
 create table if not exists public.invites (
   email text primary key,
   note text not null default '',
@@ -508,8 +518,9 @@ revoke all on public.invites from anon, authenticated;
 create or replace function public.enforce_invite() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if not exists (select 1 from public.invites i where lower(i.email) = lower(new.email)) then
-    raise exception 'Life in Design is invite-only during the alpha.';
+  if coalesce((select s.invite_only from public.signup_settings s limit 1), false)
+     and not exists (select 1 from public.invites i where lower(i.email) = lower(new.email)) then
+    raise exception 'Life in Design is not taking new sign-ups just now.';
   end if;
   return new;
 end;
@@ -542,3 +553,16 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke all on function public.my_snapshot(text) from public, anon;
 grant execute on function public.my_snapshot(text) to authenticated;
+
+-- Deleting your account from inside the app (App Store rule 5.1.1(v)). Removes the sign-in itself;
+-- every table's user_id references auth.users on delete cascade, so the whole design goes with it.
+create or replace function public.delete_my_account() returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := (select auth.uid());
+begin
+  if me is null then raise exception 'Please sign in again.'; end if;
+  delete from auth.users where id = me;
+end;
+$$;
+revoke all on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;

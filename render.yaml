@@ -1,4 +1,4 @@
-# Render Blueprint for the Life in Design hosted alpha.
+# Render Blueprint for Life in Design.
 # Render → New → Blueprint → pick this repo. It asks for the three secret values below once.
 services:
   - type: web
@@ -23,3 +23,7 @@ services:
         value: claude-sonnet-5-5
       - key: COACH_CALLS_PER_HOUR
         value: "60"
+      - key: COACH_CALLS_PER_DAY
+        value: "200"
+      - key: SUPPORT_EMAIL
+        sync: false
