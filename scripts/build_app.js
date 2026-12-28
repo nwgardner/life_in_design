@@ -1,5 +1,5 @@
 // Builds the interface for the iPhone (and later Android) app into dist/app, for Capacitor to copy into Xcode.
-// Usage: npm run build:app          (talks to https://maia.am)
+// Usage: npm run build:app          (talks to https://maia.am, or wherever it redirects)
 //        LID_API_BASE=https://life-in-design.onrender.com npm run build:app   (another server)
 // The app loads the same page as the website, from the device, and calls the server at LID_API_BASE.
 // Its public Supabase settings come from that server's /config.js (or LID_SUPABASE_URL and LID_SUPABASE_ANON_KEY),
@@ -10,8 +10,24 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const out = path.join(root, 'dist', 'app');
-const API = (process.env.LID_API_BASE || 'https://maia.am').replace(/\/+$/, '');
+let API = (process.env.LID_API_BASE || 'https://maia.am').replace(/\/+$/, '');
 if (!/^https:\/\/[^/]+$/.test(API)) throw new Error('LID_API_BASE must be an https:// address with no path, like https://app.example.com');
+
+// The app must call the server at its final address: a browser follows a redirect (maia.am → www.maia.am),
+// but the app's signed-in requests are cross-origin, and those fail on any redirect. So follow it once here.
+async function resolveBase() {
+  try {
+    const res = await fetch(API + '/healthz', { redirect: 'follow' });
+    const final = new URL(res.url).origin;
+    if (res.ok && final !== API) {
+      console.log(API + ' redirects to ' + final + ': the app will call ' + final + ' directly.');
+      API = final;
+    }
+  } catch (e) {
+    if (!(process.env.LID_SUPABASE_URL && process.env.LID_SUPABASE_ANON_KEY)) throw new Error('Could not reach ' + API + ' (' + e.message + '). Check the address and your connection.');
+  }
+  if (!/^https:\/\//.test(API)) throw new Error('The server must be served over https: ' + API);
+}
 
 async function publicConfig() {
   if (process.env.LID_SUPABASE_URL && process.env.LID_SUPABASE_ANON_KEY) {
@@ -30,6 +46,7 @@ async function publicConfig() {
   const webFile = path.join(root, 'dist', 'web', 'index.html');
   if (!fs.existsSync(webFile)) throw new Error('Run npm run build first.');
   let html = fs.readFileSync(webFile, 'utf8');
+  await resolveBase();
   const cfg = await publicConfig();
 
   const swap = (from, to) => { if (!html.includes(from)) throw new Error('Expected to find: ' + from.slice(0, 60)); html = html.replace(from, () => to); };
