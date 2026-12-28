@@ -82,7 +82,7 @@ The app is the same interface as the website, bundled inside a native iPhone app
 npm run ios
 ```
 
-This builds the interface into `dist/app` (reading the public Supabase settings from `https://maia.am/config.js`), copies it into the Xcode project, and opens Xcode. To point a build at another server, put `LID_API_BASE=https://…` before the command.
+This builds the interface into `dist/app` (reading the public Supabase settings from `https://maia.am/config.js`), copies it into the Xcode project, and opens Xcode. If maia.am redirects (for example to `www.maia.am`), the build follows it and the app calls the final address directly, because the app's requests can't follow redirects. To point a build at another server, put `LID_API_BASE=https://…` before the command.
 
 **In Xcode:**
 
