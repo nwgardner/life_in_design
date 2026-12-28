@@ -240,6 +240,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--what);bo
 .msg ul{margin:.5em 0 0;padding-left:1.2em}
 .msg.coach{align-self:flex-start;background:var(--sheet-solid);border:1px solid var(--line);border-radius:6px 26px 24px 22px/6px 24px 26px 22px;font-size:1.02rem}
 .msg.me{align-self:flex-end;background:var(--me);border-radius:26px 6px 22px 24px/24px 6px 26px 22px;white-space:pre-wrap}
+.earlier{align-self:center;display:grid;gap:4px;justify-items:center;text-align:center;max-width:60ch}
+.earlier p{font-size:.86rem;margin:0}
+.lens-back{padding:3px 10px;font-size:.78rem;color:var(--how-ink)}
 .divider{align-self:center;text-align:center;font-family:var(--hand);font-size:1.08rem;color:var(--muted);max-width:60ch;padding:0 12px;line-height:1.3}
 .typing{display:inline-flex;gap:6px;padding:6px 2px;align-items:center}
 .typing i{width:9px;height:8px;border-radius:58% 42% 52% 48%/55% 50% 50% 45%;background:var(--what);animation:bob 2.4s ease-in-out infinite}
@@ -276,7 +279,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.92rem}
 .scrim{position:fixed;inset:0;background:color-mix(in srgb,var(--ink) 30%,transparent);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:30;display:grid;place-items:center;animation:fade .5s var(--ease);
   padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-.dialog{width:min(640px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:30px;display:grid;gap:18px;background:var(--sheet-solid);border-radius:36px 30px 34px 32px/32px 36px 30px 34px;animation:bloom .7s var(--spring)}
+.dialog{width:min(640px,100%);max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);overflow:auto;padding:30px;display:grid;gap:18px;background:var(--sheet-solid);border-radius:36px 30px 34px 32px/32px 36px 30px 34px;animation:bloom .7s var(--spring)}
 @keyframes bloom{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
 
 /* inputs */
@@ -599,6 +602,13 @@ input[type=number],input[type=date],select{border:1px solid var(--line);backgrou
 .pebbles button{width:13px;height:11px;padding:0;border:1.5px solid var(--rule);background:transparent;cursor:pointer;border-radius:58% 42% 52% 48%/55% 50% 50% 45%;transition:transform .5s var(--spring),background .4s}
 .pebbles button[aria-current="step"]{background:var(--accent);border-color:var(--accent);transform:scale(1.3)}
 @media (max-width:900px){
+  /* On a phone, the reply box rides along the bottom of the screen (just above the keyboard when it's open). */
+  .chat,.home .chat{overflow:clip}
+  .chat form.compose{position:sticky;bottom:0;z-index:3;background:var(--sheet-solid);padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));box-shadow:0 -10px 22px -18px rgba(44,48,46,.35)}
+  .msg,.divider{scroll-margin-top:calc(env(safe-area-inset-top,0px) + 132px)}
+  .chat form.compose .actions{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -18px;padding:0 18px}
+  .chat form.compose .actions::-webkit-scrollbar{display:none}
+  .chat form.compose .actions .btn{flex:none}
   .home{grid-template-columns:minmax(0,1fr)}
   .rail{position:static}
   .home .chat{min-height:0}
@@ -931,6 +941,19 @@ var LID = (function () {
     note(d, { userId: a.userId, sessionId: a.sessionId, context: ctx }, text);
     return getState(d, a);
   }
+  /* A skipped lens is never closed for good: the person can return to it whenever they're ready. */
+  function reopenLens(d, a) {
+    var area = need(a.area, 'Area');
+    var st = areaState(getState(d, a), area);
+    var lens = st.lenses.filter(function (l) { return l.order === Number(a.lensOrder); })[0];
+    if (!lens) throw new Error('Unknown lens.');
+    if (!lens.skipped) throw new Error('That lens is already open to you.');
+    writeLens(d, { userId: a.userId, area: area, lensOrder: lens.order, skipped: false, status: 'Open' });
+    note(d, { userId: a.userId, sessionId: a.sessionId, context: 'explore:' + area },
+      'The person returned to the ' + lens.lens + ' lens, which was skipped earlier. Now: lens ' + lens.order + ' of 7 · ' + lens.lens + '.');
+    updateUser(d, { userId: a.userId, patch: { CurrentFocus: 'Exploration · ' + area } });
+    return getState(d, a);
+  }
   function saveChosenBelief(d, a) {
     var row = { ChoiceID: uid(), UserID: a.userId, Area: need(a.area, 'Area'), ChosenBelief: need(a.belief, 'Belief'), Why: a.why || '', ApprovedAt: now() };
     d.insert('ChosenBeliefs', row);
@@ -990,6 +1013,7 @@ var LID = (function () {
       });
       if (st.current) {
         parts.push('CURRENT ' + lensPrompt(st.current));
+        if (st.lenses.some(function (l) { return l.order > st.current.order && l.covered; })) parts.push('They skipped this lens earlier and have chosen to come back to it. Welcome that lightly, without asking why they skipped it, and begin gently. After it, the app returns them to where they were.');
         parts.push('Stay with this lens only, one or two questions at a time. The app records the person\'s replies under this lens. When it feels explored, invite them to tap "Next lens" (or "Skip this lens" if it is hard). Do not move to the next lens yourself.');
       } else {
         parts.push('All seven lenses are explored. Reflect the patterns you notice (echoes, contrasts, inherited beliefs that shrink them) as observations, then invite the person to close the area: one sentence on what they now choose to believe about ' + area + ' and why. They save it with the "Close this area" button, which saves only what they approve.');
@@ -1693,12 +1717,12 @@ var LID = (function () {
     ].filter(Boolean).join('\n');
   }
 
-  var WRITES = { createUser: 1, updateUser: 1, saveElement: 1, startArea: 1, advanceLens: 1, saveChosenBelief: 1, parkProblem: 1, updateProblem: 1, addCommitment: 1, updateCommitment: 1, startSession: 1,
+  var WRITES = { createUser: 1, updateUser: 1, saveElement: 1, startArea: 1, advanceLens: 1, reopenLens: 1, saveChosenBelief: 1, parkProblem: 1, updateProblem: 1, addCommitment: 1, updateCommitment: 1, startSession: 1,
     savePrefs: 1, saveAssessment: 1, clearAssessment: 1, addJournal: 1, updateJournal: 1, addGrowth: 1, updateGrowth: 1, respondRec: 1,
     saveGoal: 1, removeGoal: 1, saveExperience: 1, removeExperience: 1 };
   var ACTIONS = {
     getState: getState, getMessages: getMessages, createUser: createUser, updateUser: updateUser, saveElement: saveElement,
-    startArea: startArea, advanceLens: advanceLens, saveChosenBelief: saveChosenBelief, parkProblem: parkProblem,
+    startArea: startArea, advanceLens: advanceLens, reopenLens: reopenLens, saveChosenBelief: saveChosenBelief, parkProblem: parkProblem,
     updateProblem: updateProblem, addCommitment: addCommitment, updateCommitment: updateCommitment, startSession: startSession,
     savePrefs: savePrefs, saveAssessment: saveAssessment, clearAssessment: clearAssessment, addJournal: addJournal, updateJournal: updateJournal,
     addGrowth: addGrowth, updateGrowth: updateGrowth, respondRec: respondRec,
@@ -1752,7 +1776,8 @@ var Native = (function(){
           schedule:{ on:{ hour:Number(hm[0])||8, minute:Number(hm[1])||0 }, allowWhileIdle:true } }] });
       });
     },
-    clearReminder: function(){ return Notes ? quiet(Notes.cancel({ notifications:[{ id:REMINDER }] })) : Promise.resolve(); }
+    clearReminder: function(){ return Notes ? quiet(Notes.cancel({ notifications:[{ id:REMINDER }] })) : Promise.resolve(); },
+    onKeyboard: function(fn){ var K = reg('Keyboard'); if (K && K.addListener) { try { quiet(K.addListener('keyboardDidShow', fn)); } catch(e){} } }
   };
 })();
 var FW = LID.FW;
@@ -2202,7 +2227,9 @@ function briefFor(ctx){
     return '<span class="eyebrow">Exploration · area</span><h2>'+esc(as.area)+'</h2>'+
       '<ol class="lenses">'+as.lenses.map(function(l){
         var cls = l.skipped?'skip':l.covered?'done':(as.current&&as.current.order===l.order?'cur':'');
-        return '<li class="'+cls+'"><span class="dot"></span><span>'+esc(l.lens)+'</span><span class="mono">'+(l.skipped?'skipped':l.kind==='Own'?'yours':'inherited')+'</span></li>';
+        return '<li class="'+cls+'"><span class="dot"></span><span>'+esc(l.lens)+'</span>'+
+          (l.skipped ? '<button type="button" class="btn small ghost lens-back" data-act="reopenLens" data-order="'+l.order+'" aria-label="Return to the '+esc(l.lens)+' lens">Skipped · return</button>'
+            : '<span class="mono">'+(l.kind==='Own'?'yours':'inherited')+'</span>')+'</li>';
       }).join('')+'</ol>'+
       (as.current ? '<div class="block"><span class="eyebrow">Now · '+esc(as.current.lens)+'</span><p class="q">'+esc(as.current.questions)+'</p>'+(as.current.alt?'<p class="muted" style="font-size:.88rem">'+esc(as.current.alt)+'</p>':'')+'</div>'
         : '<div class="block"><span class="eyebrow">All seven lenses explored</span><p>Close the area with a choice: one sentence on what you now choose to believe, and why.</p></div>')+
@@ -2257,6 +2284,8 @@ function chatActions(ctx){
     var as = LID.areaState(S.state, ctx.slice(8));
     actions = (as.current ? '<button class="btn small" data-act="nextLens"'+(as.current.response.trim()?'':' disabled title="Share something on this lens first"')+'>Next lens →</button><button class="btn small ghost" data-act="skipLens">Skip this lens</button>' : '')+
       '<button class="btn small'+(as.complete?' primary':'')+'" data-act="closeArea"'+(as.complete?'':' disabled title="Explore or skip each lens first"')+'>Close this area</button>';
+    var skippedNow = as.lenses.filter(function(l){ return l.skipped; });
+    if (skippedNow.length) actions += '<button class="btn small ghost" data-act="pickSkipped">'+(skippedNow.length===1 ? 'Return to '+esc(skippedNow[0].lens) : 'Return to a skipped lens')+'</button>';
   } else if (ctx.indexOf('element:')===0){
     actions = '<button class="btn small primary" data-act="capture">Capture a draft</button>';
     var lay = (LID.elementDef(ctx.slice(8))||{}).layer;
@@ -2566,9 +2595,37 @@ function maybeGuide(){
 function noteText(t){
   return t.replace(/^\[note\]\s*/,'').replace(/The person's/g,'Your').replace(/The person is/g,"You're").replace(/The person has/g,'You have').replace(/The person /g,'You ').replace(/their chosen belief/g,'your chosen belief');
 }
+/* Where a long conversation opens: an Exploration area at the start of the lens in progress (or the last close),
+   anything else at its last few turns. The rest waits behind "Show the earlier conversation". */
+var FOLD_KEEP = 6;
+function foldStart(ctx, msgs){
+  if (S.unfolded === ctx || msgs.length <= FOLD_KEEP + 2) return 0;
+  var start = Math.max(0, msgs.length - FOLD_KEEP);
+  if (ctx.indexOf('explore:')===0){
+    for (var i=msgs.length-1; i>0; i--){
+      if (/^\[note\].*(Now: lens|Area: |All seven lenses|closed this area|returned to the)/.test(String(msgs[i].Content||''))){ start = i; break; }
+    }
+    // Keep at least a couple of turns of real conversation in view.
+    var talk = msgs.slice(start).filter(function(m){ return !/^\[note\]/.test(String(m.Content||'')); }).length;
+    if (talk < 2) start = Math.max(0, Math.min(start, msgs.length - 4));
+  }
+  return start >= 3 ? start : 0;
+}
+function earlierHtml(ctx, n){
+  var sum = '';
+  if (ctx.indexOf('explore:')===0){
+    var as = LID.areaState(S.state, ctx.slice(8));
+    var done = as.lenses.filter(function(l){ return l.explored; }).map(function(l){ return l.lens; });
+    var skipped = as.lenses.filter(function(l){ return l.skipped; }).map(function(l){ return l.lens; });
+    sum = (done.length ? 'Explored so far: '+done.join(', ')+'.' : '')+(skipped.length ? ' Skipped: '+skipped.join(', ')+'.' : '');
+  }
+  return '<div class="earlier"><button type="button" class="btn small ghost" data-act="showEarlier">↑ Show the earlier conversation · '+n+' message'+(n===1?'':'s')+'</button>'+
+    (sum ? '<p class="muted">'+esc(sum.trim())+'</p>' : '')+'</div>';
+}
 function paintStream(pending){
   var el = $('#stream'); if(!el) return;
-  var html = S.messages.map(function(m){
+  var from = foldStart(S.ctx, S.messages);
+  var html = (from ? earlierHtml(S.ctx, from) : '') + S.messages.slice(from).map(function(m){
     var c = String(m.Content||'');
     if (/^\[note\]/.test(c)) return '<div class="divider">'+esc(noteText(c))+'</div>';
     if (m.Role!=='assistant') return '<div class="msg me">'+esc(c)+'</div>';
@@ -2583,7 +2640,17 @@ function paintStream(pending){
   el.innerHTML = html;
   // Today opens at the top, so MAIA's first words are read first; conversations follow their latest turn.
   el.scrollTop = today && !S.messages.length ? 0 : el.scrollHeight;
-  if (window.innerWidth<=900 && S.busy) { var pd=$('#pending'); if(pd) pd.scrollIntoView({block:'nearest'}); }
+  var narrow = window.innerWidth<=900;
+  if (narrow && S.busy) { var pd=$('#pending'); if(pd) pd.scrollIntoView({block:'nearest'}); }
+  // On a phone the conversation is part of the page: returning to it lands on MAIA's latest words, not the top.
+  if (narrow && S.jumpLatest && S.messages.length && !today){
+    S.jumpLatest = false;
+    // Start of the lens in progress when it all fits on screen, otherwise MAIA's latest words.
+    var coach = el.querySelectorAll('.msg.coach'), last = coach[coach.length-1] || el.lastElementChild;
+    var first = el.querySelector(':scope > .msg, :scope > .divider'), target = last;
+    if (first && last && last.getBoundingClientRect().bottom - first.getBoundingClientRect().top < window.innerHeight - 300) target = first;
+    if (target) target.scrollIntoView({ block:'start' });
+  }
 }
 
 function vDesign(){
@@ -2675,7 +2742,7 @@ function coachTurn(opts){
 
 function openCtx(ctx, view, quiet){
   view = view || 'studio';
-  if (S.ctx!==ctx) S.messages = [];
+  if (S.ctx!==ctx){ S.messages = []; S.unfolded = null; }
   S.ctx = ctx; S.coachErr=null; S.view=view; render(); if (view==='studio') window.scrollTo(0,0);
   var pre = ctx.indexOf('explore:')===0 ? api('startArea',{ area:ctx.slice(8) }) : Promise.resolve();
   pre.then(function(){ return api('getState'); }).then(setState)
@@ -2683,6 +2750,7 @@ function openCtx(ctx, view, quiet){
     .then(function(msgs){
       if (S.ctx!==ctx || !isChat()) return;
       S.messages = msgs || [];
+      S.jumpLatest = true;
       render();
       // MAIA speaks first only when no question of MAIA's is waiting: a new conversation, or one where the
       // last word was the person's or the app's. A question still awaiting an answer is left to wait.
@@ -2719,6 +2787,32 @@ document.addEventListener('click', function(ev){
   if (act==='back'){ if (S.ctx && S.ctx.indexOf('explore:')===0) go('explore'); else if (S.ctx==='iterate') go('iterate'); else go('journey'); return; }
   if (phaseAClick(act, t, ev)) return;
   if (act==='retry'){ coachTurn({ mode:'open' }); return; }
+  if (act==='showEarlier'){
+    var stEl = $('#stream'), before = stEl ? stEl.scrollHeight - stEl.scrollTop : 0, was = foldStart(S.ctx, S.messages);
+    S.unfolded = S.ctx; paintStream();
+    // Keep the reader where they were: the newly shown history opens above what they were reading.
+    if (!stEl) return;
+    if (window.innerWidth>900) stEl.scrollTop = stEl.scrollHeight - before;
+    else { var keep = stEl.children[was]; if (keep) keep.scrollIntoView({ block:'start' }); }
+    return;
+  }
+  if (act==='reopenLens' || act==='pickSkipped'){
+    if (S.busy) return;
+    var area = S.ctx.slice(8);
+    var skippedL = LID.areaState(S.state, area).lenses.filter(function(l){ return l.skipped; });
+    if (act==='pickSkipped' && skippedL.length > 1){
+      openDialog('<span class="eyebrow">'+esc(area)+'</span><h2>Return to a lens you skipped</h2><p class="muted">Take it up whenever you\'re ready. Afterwards you\'ll pick up where you were.</p>'+
+        '<div class="row">'+skippedL.map(function(l){ return '<button class="btn" data-act="reopenLens" data-order="'+l.order+'">'+esc(l.lens)+'</button>'; }).join('')+'</div>'+
+        '<div class="row"><button class="btn ghost" data-act="cancel">Not now</button></div>');
+      return;
+    }
+    var order = Number(t.dataset.order) || (skippedL[0] && skippedL[0].order);
+    if (!order) return;
+    closeDialog();
+    api('reopenLens',{ area:area, lensOrder:order }).then(setState).then(refreshMessages)
+      .then(function(){ S.jumpLatest = true; render(); breathe(); coachTurn({ mode:'open' }); }).catch(fail);
+    return;
+  }
   if (act==='nextLens' || act==='skipLens'){
     if (S.busy) return;
     api('advanceLens',{ area:S.ctx.slice(8), skip:act==='skipLens' }).then(setState).then(refreshMessages)
@@ -2843,6 +2937,28 @@ document.addEventListener('keydown', function(ev){
   }
 });
 document.addEventListener('input', function(ev){ if(ev.target.id==='msg') autoGrow(ev.target); });
+/* Whatever you're typing into stays in view above the keyboard: on the iPhone app (the view shrinks), and in a
+   phone browser (the keyboard covers the page instead). */
+var typingEl = null;
+function keepInView(){
+  var el = typingEl; if (!el || el !== document.activeElement) return;
+  var vv = window.visualViewport, top = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
+  var dlg = el.closest('.dialog');
+  if (dlg){ el.scrollIntoView({ block:'nearest' }); }
+  var r = el.getBoundingClientRect(), form = el.closest('form'), fr = form ? form.getBoundingClientRect() : r;
+  var bottom = Math.max(r.bottom, Math.min(fr.bottom, r.bottom + 60)), gap = 12;
+  if (bottom > top + h - gap) window.scrollBy(0, bottom - (top + h - gap));
+  else if (r.top < top + 80) window.scrollBy(0, r.top - (top + 80));
+}
+function soon(){ clearTimeout(soon.t); soon.t = setTimeout(keepInView, 60); setTimeout(keepInView, 350); }
+document.addEventListener('focusin', function(ev){
+  var t = ev.target;
+  if (t && /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) && !/^(checkbox|radio|range|button|submit)$/.test(t.type)){ typingEl = t; soon(); }
+});
+document.addEventListener('focusout', function(){ setTimeout(function(){ if (!document.activeElement || !/^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)) typingEl = null; }, 0); });
+window.addEventListener('resize', soon);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', soon);
+Native.onKeyboard(soon);
 function autoGrow(ta){ ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight+2,220)+'px'; }
 var lastWide = window.innerWidth>900;
 window.addEventListener('resize', function(){ var w=window.innerWidth>900; if(w!==lastWide){ lastWide=w; if(isChat()) render(); } });

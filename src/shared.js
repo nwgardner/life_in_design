@@ -252,6 +252,19 @@ var LID = (function () {
     note(d, { userId: a.userId, sessionId: a.sessionId, context: ctx }, text);
     return getState(d, a);
   }
+  /* A skipped lens is never closed for good: the person can return to it whenever they're ready. */
+  function reopenLens(d, a) {
+    var area = need(a.area, 'Area');
+    var st = areaState(getState(d, a), area);
+    var lens = st.lenses.filter(function (l) { return l.order === Number(a.lensOrder); })[0];
+    if (!lens) throw new Error('Unknown lens.');
+    if (!lens.skipped) throw new Error('That lens is already open to you.');
+    writeLens(d, { userId: a.userId, area: area, lensOrder: lens.order, skipped: false, status: 'Open' });
+    note(d, { userId: a.userId, sessionId: a.sessionId, context: 'explore:' + area },
+      'The person returned to the ' + lens.lens + ' lens, which was skipped earlier. Now: lens ' + lens.order + ' of 7 · ' + lens.lens + '.');
+    updateUser(d, { userId: a.userId, patch: { CurrentFocus: 'Exploration · ' + area } });
+    return getState(d, a);
+  }
   function saveChosenBelief(d, a) {
     var row = { ChoiceID: uid(), UserID: a.userId, Area: need(a.area, 'Area'), ChosenBelief: need(a.belief, 'Belief'), Why: a.why || '', ApprovedAt: now() };
     d.insert('ChosenBeliefs', row);
@@ -311,6 +324,7 @@ var LID = (function () {
       });
       if (st.current) {
         parts.push('CURRENT ' + lensPrompt(st.current));
+        if (st.lenses.some(function (l) { return l.order > st.current.order && l.covered; })) parts.push('They skipped this lens earlier and have chosen to come back to it. Welcome that lightly, without asking why they skipped it, and begin gently. After it, the app returns them to where they were.');
         parts.push('Stay with this lens only, one or two questions at a time. The app records the person\'s replies under this lens. When it feels explored, invite them to tap "Next lens" (or "Skip this lens" if it is hard). Do not move to the next lens yourself.');
       } else {
         parts.push('All seven lenses are explored. Reflect the patterns you notice (echoes, contrasts, inherited beliefs that shrink them) as observations, then invite the person to close the area: one sentence on what they now choose to believe about ' + area + ' and why. They save it with the "Close this area" button, which saves only what they approve.');
@@ -1014,12 +1028,12 @@ var LID = (function () {
     ].filter(Boolean).join('\n');
   }
 
-  var WRITES = { createUser: 1, updateUser: 1, saveElement: 1, startArea: 1, advanceLens: 1, saveChosenBelief: 1, parkProblem: 1, updateProblem: 1, addCommitment: 1, updateCommitment: 1, startSession: 1,
+  var WRITES = { createUser: 1, updateUser: 1, saveElement: 1, startArea: 1, advanceLens: 1, reopenLens: 1, saveChosenBelief: 1, parkProblem: 1, updateProblem: 1, addCommitment: 1, updateCommitment: 1, startSession: 1,
     savePrefs: 1, saveAssessment: 1, clearAssessment: 1, addJournal: 1, updateJournal: 1, addGrowth: 1, updateGrowth: 1, respondRec: 1,
     saveGoal: 1, removeGoal: 1, saveExperience: 1, removeExperience: 1 };
   var ACTIONS = {
     getState: getState, getMessages: getMessages, createUser: createUser, updateUser: updateUser, saveElement: saveElement,
-    startArea: startArea, advanceLens: advanceLens, saveChosenBelief: saveChosenBelief, parkProblem: parkProblem,
+    startArea: startArea, advanceLens: advanceLens, reopenLens: reopenLens, saveChosenBelief: saveChosenBelief, parkProblem: parkProblem,
     updateProblem: updateProblem, addCommitment: addCommitment, updateCommitment: updateCommitment, startSession: startSession,
     savePrefs: savePrefs, saveAssessment: saveAssessment, clearAssessment: clearAssessment, addJournal: addJournal, updateJournal: updateJournal,
     addGrowth: addGrowth, updateGrowth: updateGrowth, respondRec: respondRec,
