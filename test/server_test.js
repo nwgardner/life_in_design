@@ -66,10 +66,11 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   // auth
   ok((await call('getState', {})).status === 401, 'no sign-in, no data');
   ok((await call('getState', {}, '33333333-3333-4333-8333-333333333333')).status === 401, 'an unknown account is refused');
-  ok(/No design found/.test((await call('getState', {}, A)).error), 'a new account has no design yet');
+  const fresh = await call('getState', {}, A);
+  ok(fresh.status === 200 && fresh.result && fresh.result.noDesign === true, 'a new account has no design yet, said plainly rather than as an error');
 
   // onboarding
-  const u = await must('createUser', { name: 'Nate', whatBrought: 'Scattered', pressing: 'Should I take the new role?', is18: true, userId: B });
+  const u = await must('createUser', { name: 'Nate', whatBrought: 'Scattered', pressing: 'Should I take the new role?', deadline: '2027-01-20', is18: true, userId: B });
   ok(u.UserID === A && u.Email === 'nate@example.com', 'the design belongs to the signed-in account, whatever id the browser sends');
   ok((await call('createUser', { name: 'Again', is18: true }, A)).status === 409, 'a second design for the same account is refused');
   const noConsent = await call('coach', { context: 'begin', mode: 'open' }, A);
@@ -79,7 +80,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   ok(/^\d{4}-\d{2}-\d{2}T/.test(given), 'agreeing records when permission was given');
   const sess = await must('startSession');
   let st = await must('getState');
-  ok(st.parked.length === 1, 'the pressing problem is parked');
+  ok(st.parked.length === 1 && st.parked[0].Deadline === '2027-01-20', 'the pressing problem is held, with the date it needs deciding by');
 
   // exploration with a streamed coach reply
   await must('startArea', { area: 'Money', sessionId: sess.SessionID });
@@ -142,7 +143,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
 
   // isolation between people
   const sB = await call('getState', { userId: A }, B);
-  ok(/No design found/.test(sB.error), "another person cannot reach Nate's design, even by sending his id");
+  ok(sB.result && sB.result.noDesign === true, "another person cannot reach Nate's design, even by sending his id");
   await must('createUser', { name: 'Friend', is18: true }, B);
   await must('savePrefs', { prefs: { aiConsent: true } }, B);
   const fB = await must('getState', {}, B);
@@ -154,7 +155,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   cl.script.push({ text: "I'm going to hold", stop: 'max_tokens' }, { text: ' this with you gently. What stands out most?' });
   let t = await call('coach', { context: 'element:Strategy', mode: 'chat', message: 'Where should my evenings go?' }, A);
   ok(t.result && t.result.reply.Content === "I'm going to hold this with you gently. What stands out most?", 'a reply that runs out of room is continued, not cut off');
-  ok(/was cut off because it ran out of room/.test(cl.seen[cl.seen.length - 1].body.messages.slice(-1)[0].content), 'MAIA is asked to carry on from exactly where it stopped');
+  ok(/was cut off because it ran out of room/.test(cl.seen[cl.seen.length - 1].body.messages.slice(-1)[0].content), 'Maia is asked to carry on from exactly where it stopped');
   cl.script.push({ text: 'Half a thou', cut: true });
   t = await call('coach', { context: 'element:Strategy', mode: 'chat', message: 'And my mornings?' }, A);
   let strat = await must('getMessages', { context: 'element:Strategy' });
@@ -176,7 +177,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   ok(t.result.step === '', 'and offers none when no step was named');
   await must('coach', { context: 'element:Vision', mode: 'open' }, A);
   const vsys = cl.seen[cl.seen.length - 1].body.system[1].text;
-  ok(/From their recent conversations/.test(vsys) && /walk after dinner/.test(vsys) && /Never tell the person they did not say something/.test(vsys), 'MAIA sees the person\'s recent words from other conversations, and never denies what they said');
+  ok(/From their recent conversations/.test(vsys) && /walk after dinner/.test(vsys) && /Never tell the person they did not say something/.test(vsys), 'Maia sees the person\'s recent words from other conversations, and never denies what they said');
   // reviews
   cl.script.push({ text: '```json\n{"summary":"Mostly congruent.","trace":[{"item":"Morning writing","element":"Key Activities","tracesTo":["Strategy"],"status":"traced","note":"core"},{"item":"Email tri' });
   t = await call('coach', { context: 'iterate', mode: 'review' }, A);
@@ -197,10 +198,65 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   ok(slines[0].t === 'saved' && slines.some((l) => l.t === 'error' && /took too long/.test(l.error)), 'when Claude never answers, the wait ends with a clear message instead of hanging');
   slowSrv.close();
 
+  // P1–P3: decisions as a compass
+  st = await must('getState');
+  const dec = await must('saveDecision', { problemId: st.parked[0].ProblemID });
+  st = dec.state;
+  const D = dec.decisionId;
+  ok(st.decisions.length === 1 && st.decisions[0].Deadline === '2027-01-20' && st.parked[0].Status === 'Revisited', 'a pressing problem opens as a decision, keeping its date');
+  await must('saveDecision', { decisionId: D, options: ['Take the promotion', 'Join the nonprofit', 'Take the promotion'] });
+  await must('coach', { context: 'decide:' + D, mode: 'open' });
+  const dsys = cl.seen[cl.seen.length - 1].body.system[1].text;
+  ok(/decision workspace/.test(dsys) && /Never recommend, rank or choose an option/.test(dsys) && /Take the promotion \/ Join the nonprofit/.test(dsys) && /aligns strategically with their Purpose/.test(dsys) && /more congruent/.test(dsys),
+    'the decision workspace sets the options against the design, nudges toward Purpose and congruence, and never chooses');
+  ok(/To decide by 2027-01-20/.test(dsys), 'Maia knows the date the decision is due');
+  const card = (await call('coach', { context: 'decide:' + D, mode: 'card' }, A)).result;
+  ok(card.card && card.card.options.length === 2 && card.card.options[1].fit[0].element === 'Purpose' && /Tuesday/.test(card.card.question), 'the decision card holds fit, tension, unknowns and an experiment for each option');
+  st = await must('getState');
+  ok(JSON.parse(st.decisions[0].Card).options[0].experiment && st.decisions[0].CardAt, 'the card is saved with the decision, ready to revisit');
+  st = await must('updateDecision', { decisionId: D, status: 'Decided', choice: 'Join the nonprofit', reflection: 'It serves my Purpose.' });
+  ok(st.decisions[0].Status === 'Decided' && st.parked[0].Status === 'Resolved' && /nonprofit/.test(st.parked[0].ResolutionNote), 'deciding records the choice and resolves the pressing problem');
+  await must('coach', { context: 'checkin', mode: 'open' });
+  ok(/Decisions they are weighing against the design/.test(cl.seen[cl.seen.length - 1].body.system[1].text) && /chose: Join the nonprofit/.test(cl.seen[cl.seen.length - 1].body.system[1].text), 'Maia remembers the decision elsewhere in the app');
+  // the same sitting: no "welcome back"
+  const sitMsgs = cl.seen[cl.seen.length - 1].body.messages;
+  ok(/in the same sitting/.test(sitMsgs[sitMsgs.length - 1].content) && /do not ask about their week/.test(cl.seen[cl.seen.length - 1].body.system[1].text), 'moving around in one sitting skips the welcome and the "how was your week"');
+  // ripples: Vision was revised after the elements built on it
+  st = await must('getState');
+  const rip = await must('coach', { context: 'element:Strategy', mode: 'open' });
+  void rip;
+  ok(/Since this version was saved, they revised Vision/.test(cl.seen[cl.seen.length - 1].body.system[1].text), 'an element built on a revised one is flagged for Maia to check');
+  st = await must('savePrefs', { prefs: { rippleOk: 'Strategy' } });
+  await must('coach', { context: 'element:Strategy', mode: 'chat', message: 'It still holds.' });
+  ok(!/Since this version was saved/.test(cl.seen[cl.seen.length - 1].body.system[1].text), '"Still holds" clears the flag');
+  // later areas: choose the lenses; pin what you notice
+  await must('startArea', { area: 'Career' });
+  st = await must('chooseLenses', { area: 'Career', keep: [5, 6, 7] });
+  const careerRows = st.exploration.filter((r) => r.Area === 'Career');
+  ok(careerRows.filter((r) => r.LensStatus === 'Skipped').length === 4, 'a later area can keep just the lenses that matter');
+  st = await must('pinInsight', { area: 'Career', kind: 'setting', text: 'Success means a title.' });
+  await must('coach', { context: 'explore:Career', mode: 'open' });
+  const csys = cl.seen[cl.seen.length - 1].body.system[1].text;
+  ok(/Lens 5 of 7/.test(csys) && /Setting down: "Success means a title\."/.test(csys) && /keep it light/.test(csys), 'Maia starts at the first kept lens, keeps it light, and sees what was pinned');
+  // the renamed area keeps its old name's work
+  const ren = await must('startArea', { area: 'The Nature of Themselves' });
+  ok(ren.context === 'explore:The Nature of Self', 'an area renamed in the framework opens under its new name');
+  // Inputs: quick goals and the past
+  const in200 = new Date(Date.now() + 200 * 86400000).toISOString().slice(0, 10);
+  st = await must('saveGoal', { quick: true, title: 'Run a half marathon', date: in200 });
+  ok(st.goals.some((g) => g.Title === 'Run a half marathon' && g.Horizon === 'mid'), 'a quick goal takes its horizon from its date');
+  st = await must('saveExperience', { past: true, title: 'A year teaching abroad', learned: 'I come alive helping people grow.' });
+  const pastX = st.experiences.find((x) => x.Title === 'A year teaching abroad');
+  ok(pastX.Status === 'Done' && pastX.CompletedOn === '' && pastX.TargetWhen === 'past', 'an experience from the past is kept without pretending it happened today');
+  // settings changed at the same moment by two requests both survive
+  await Promise.all([must('savePrefs', { prefs: { explore: 'k-one' } }), must('savePrefs', { prefs: { focus: 'element:Vision' } }), must('savePrefs', { prefs: { explore: 'k-two' } })]);
+  const prRace = JSON.parse((await db.query(`select prefs from public.profiles where user_id = $1`, [A])).rows[0].prefs);
+  ok(prRace.explored.includes('k-one') && prRace.explored.includes('k-two') && prRace.focus === 'element:Vision' && prRace.aiConsent, 'settings saved at the same moment never undo each other');
+
   // guards
   ok(/Unknown action/.test((await call('dropTables', {}, A)).error), 'only the app’s own actions can be called');
   let limited = null;
-  for (let i = 0; i < 40 && !limited; i++) { const x = await call('coach', { context: 'explore:Money', mode: 'open' }, A); if (x.status === 429) limited = x; }
+  for (let i = 0; i < 40 && !limited; i++) { const x = await call('coach', { context: 'checkin', mode: 'chat', message: 'Note ' + i }, A); if (x.status === 429) limited = x; }
   ok(limited && /hourly limit/.test(limited.error) && /what you wrote is kept/.test(limited.error), 'coaching calls are capped per person per hour, and the message says the words are kept');
   const badKey = createApp({ config, supabase: createSupabase({ url: config.supabaseUrl, anonKey: 'anon-key' }), ask: createClaude({ apiKey: 'wrong', model: 'm', baseUrl: base(clSrv) }) });
   const badSrv = await listen(badKey);
@@ -208,12 +264,17 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   ok(/ANTHROPIC_API_KEY/.test(await br.text()), 'a wrong Claude key gives a clear setup message');
   const daily = createApp({ config: Object.assign({}, config, { coachPerHour: 99, coachPerDay: 2 }), supabase: createSupabase({ url: config.supabaseUrl, anonKey: 'anon-key' }), ask: createClaude({ apiKey: 'test-key', model: 'm', baseUrl: base(clSrv) }) });
   const dSrv = await listen(daily);
-  const dCall = () => fetch(base(dSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + B }, body: JSON.stringify({ args: { context: 'explore:Career', mode: 'open' } }) });
-  await (await dCall()).text(); await (await dCall()).text();
-  const third = await dCall();
-  ok(third.status === 429 && /today's limit/.test((await third.json()).error), 'coaching calls are also capped per person per day');
+  const dCall = (mode) => fetch(base(dSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + B }, body: JSON.stringify({ args: mode === 'open' ? { context: 'explore:Career', mode: 'open' } : { context: 'checkin', mode: 'chat', message: 'Hello ' + Math.random() } }) });
+  for (let i = 0; i < 3; i++) await (await dCall('open')).text();
+  const firstReply = await dCall('chat'); const frLines = (await firstReply.text()).trim().split('\n').map((l) => JSON.parse(l));
+  const doneLine = frLines.find((l) => l.t === 'done');
+  ok(firstReply.status === 200 && doneLine.usage && doneLine.usage.left === 1, "Maia's openers don't use up replies, and each reply says how many are left");
+  await (await dCall('chat')).text();
+  const third = await dCall('chat');
+  const thirdJ = await third.json();
+  ok(third.status === 429 && /today's limit/.test(thirdJ.error) && thirdJ.code === 'limit', 'coaching calls are also capped per person per day');
   await must('savePrefs', { prefs: { aiConsent: false } }, B);
-  ok((await call('coach', { context: 'explore:Career', mode: 'open' }, B)).status === 403, 'withdrawing permission stops MAIA until it is given again');
+  ok((await call('coach', { context: 'explore:Career', mode: 'open' }, B)).status === 403, 'withdrawing permission stops Maia until it is given again');
 
   console.log('server checks passed · snapshots', supa.calls.snapshots, '· upserts', supa.calls.upserts);
   [supaSrv, clSrv, appSrv, badSrv, dSrv].forEach((s) => s.close());

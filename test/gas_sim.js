@@ -52,7 +52,7 @@ assert(st.parked.length===1 && st.parked[0].Status==='Parked', 'pressing problem
 assert(ctx.LID.homeContext(st)==='start', 'a new design opens the Design page on choosing where to begin');
 api('coach',{ userId, sessionId, context:'start', mode:'open' });
 let sys1 = lastBody.system[1].text;
-assert(/three ways in/.test(sys1) && /iterative design/.test(sys1) && /named something pressing/.test(sys1) && /Way in: not chosen yet/.test(sys1), 'the opening welcomes them, holds the pressing problem and offers three ways in');
+assert(/four ways in/.test(sys1) && /shorter route/.test(sys1) && /iterative design/.test(sys1) && /named something pressing/.test(sys1) && /Way in: not chosen yet/.test(sys1), 'the opening welcomes them, holds the pressing problem and offers four ways in, one starting from the decision');
 assert(!ctx.LID.getPrefs(api('getState',{ userId }).user).premiseHeard, 'the welcome does not count as sharing the Exploration premise');
 api('savePrefs',{ userId, prefs:{ entry:'why' } });
 st = api('getState',{ userId });
@@ -93,7 +93,7 @@ as = ctx.LID.areaState(st, 'Money');
 assert(as.current && as.current.order===2 && !as.complete && !as.lenses[1].skipped, 'returning to the skipped mother lens makes it the current lens again');
 assert(/returned to the Mother figure lens/.test(api('getMessages',{ userId, context:'explore:Money' }).slice(-1)[0].Content), 'the conversation notes the return');
 api('coach',{ userId, sessionId, context:'explore:Money', mode:'open' });
-assert(/CURRENT Lens 2 of 7/.test(lastBody.system[1].text) && /skipped this lens earlier and have chosen to come back/.test(lastBody.system[1].text), 'MAIA is told the person came back to a skipped lens');
+assert(/CURRENT Lens 2 of 7/.test(lastBody.system[1].text) && /skipped this lens earlier and have chosen to come back/.test(lastBody.system[1].text), 'Maia is told the person came back to a skipped lens');
 assert(ctx.api('reopenLens',{ userId, sessionId, area:'Money', lensOrder:3 }).error, 'only a skipped lens can be reopened');
 api('coach',{ userId, sessionId, context:'explore:Money', mode:'chat', message:'My mother kept a jar of coins for hard times.' });
 st = api('advanceLens',{ userId, sessionId, area:'Money' });
@@ -126,7 +126,7 @@ assert(st.history[1].ChangeNote==='Added love', 'change note stored');
 // 6. walk the rest of the stack
 ['Vision','Purpose','Governing Principles','Strategy','Relationships','Key Activities','Resources','Methods'].forEach(e=>api('saveElement',{ userId, sessionId, element:e, statement:e+' draft', status:'Draft' }));
 r = api('coach',{ userId, sessionId, context:'element:Key Activities', mode:'chat', message:'My week is chaos.' });
-assert(/The What layer has arrived/.test(lastBody.system[1].text), 'What layer brings parked problems back');
+assert(/weigh them against the design they have built/.test(lastBody.system[1].text) && /decision workspace at any time/.test(lastBody.system[1].text), 'pressing problems can be weighed against the design, and the What layer brings them back');
 r = api('coach',{ userId, sessionId, context:'alignment', mode:'open' });
 assert(/Alignment check/.test(lastBody.system[1].text), 'alignment context');
 // 7. commitments, problems, sessions
@@ -224,7 +224,7 @@ assert(ctx.LID.homeContext(api('getState',{ userId }))==='checkin', 'with all ni
   assert(wn.unseen.length===0 && wn.items.map(i=>i.key).join()==='open-path', 'after the window, marks stay on what has not been visited yet');
   assert(ctx.LID.RELEASES.length>=1 && ctx.LID.RELEASES.every(r => r.items.every(i => i.key && i.view && i.title && i.body)), 'the shipped release notes are complete');
 }
-// MAIA: the Today conversation, momentum, the v1 score and badges
+// Maia: the Today conversation, momentum, the v1 score and badges
 {
   const day = 86400000, NOW = Date.parse('2026-11-23T16:00:00Z');
   const m = api('createUser',{ name:'Mo', is18:true }).UserID;
@@ -232,21 +232,21 @@ assert(ctx.LID.homeContext(api('getState',{ userId }))==='checkin', 'with all ni
   let ms = api('getState',{ userId:m });
   ms.user.CreatedAt = new Date(NOW - 10*day).toISOString();
   let mo = ctx.LID.momentum(ms, NOW);
-  assert(mo && mo.kind==='not-started' && mo.steps.length===3 && mo.steps[0].go==='element:Governing Principles' && mo.steps.some(x => x.go==='inputs:tests'), 'with no progress after joining, MAIA offers three easy, concrete steps, starting where they chose to begin');
+  assert(mo && mo.kind==='not-started' && mo.steps.length===3 && mo.steps[0].go==='element:Governing Principles' && mo.steps.some(x => x.go==='inputs:tests'), 'with no progress after joining, Maia offers three easy, concrete steps, starting where they chose to begin');
   ms.user.CreatedAt = new Date(NOW - 1*day).toISOString();
   assert(ctx.LID.momentum(ms, NOW)===null, 'no nudge in the first days');
   api('saveElement',{ userId:m, element:'Governing Principles', statement:'I say the hard thing early', status:'Draft' });
   ms = api('getState',{ userId:m });
-  assert(ctx.LID.momentum(ms, Date.now())===null && ctx.LID.momentum(ms, Date.now() + 9*day).kind==='stalled', 'recent progress keeps MAIA quiet; a week and more of stillness brings a gentle nudge');
+  assert(ctx.LID.momentum(ms, Date.now())===null && ctx.LID.momentum(ms, Date.now() + 9*day).kind==='stalled', 'recent progress keeps Maia quiet; a week and more of stillness brings a gentle nudge');
   api('savePrefs',{ userId:m, prefs:{ types:{ momentum:false } } });
   assert(ctx.LID.momentum(api('getState',{ userId:m }), Date.now() + 9*day)===null, 'the nudge can be turned off like the others');
   api('coach',{ userId:m, context:'today:20261123160000', mode:'chat', message:'Not sure where to start today' });
   const tsys = lastBody.system[1].text;
   assert(/What part of your design would you like to work on today\?/.test(tsys) && /\[\[open:TARGET\]\]/.test(tsys) && /Where they left off: Strategy/.test(tsys) && /Badges earned/.test(tsys), 'the Today conversation helps choose a focus, knows where they left off, and can hand off with a button');
-  assert(/MAIA/.test(lastBody.system[0].text), 'the coach knows its name is MAIA');
+  assert(/Maia/.test(lastBody.system[0].text), 'the coach knows its name is Maia');
   api('saveGoal',{ userId:m, horizon:'short', title:'Ship the essay', details:{ timeBound:'2027-01-15' }, impediments:'Perfectionism' });
   api('coach',{ userId:m, context:'element:Strategy', mode:'open' });
-  assert(/Coach with these actively/.test(lastBody.system[1].text) && /Ship the essay/.test(lastBody.system[1].text) && /in the way: Perfectionism/.test(lastBody.system[1].text), 'MAIA coaches with their Inputs actively, obstacles included');
+  assert(/Coach with these actively/.test(lastBody.system[1].text) && /Ship the essay/.test(lastBody.system[1].text) && /in the way: Perfectionism/.test(lastBody.system[1].text), 'Maia coaches with their Inputs actively, obstacles included');
   // score and badges
   let bb = ctx.LID.badgeBoard(api('getState',{ userId:m }));
   assert(bb.score.pct===9 && bb.score.drafted===1 && !bb.score.complete && bb.total===18 && bb.categories.length===6, 'the v1 score counts a drafted element as 9 of 100');
@@ -260,7 +260,7 @@ assert(ctx.LID.homeContext(api('getState',{ userId }))==='checkin', 'with all ni
   assert(bb.score.pct===89 && !bb.score.complete && bb.categories[0].level===2, 'nine elements without a chosen belief are not yet version one');
   assert(bb.categories[1].tiers[0].earned, 'a revision earns Second Draft');
   const ok3 = ctx.LID.badgeBoard(Object.assign({}, api('getState',{ userId:m }), { chosen:[{ Area:'Money', ChosenBelief:'Enough' }] }));
-  assert(ok3.score.complete && ok3.score.pct===92 && ok3.categories[0].level===3, 'with a chosen belief beneath it, version one is complete');
+  assert(ok3.score.complete && ok3.score.pct===100 && ok3.categories[0].level===3, 'with a chosen belief beneath it, version one is complete, and the score says 100%');
 }
 // other ways in: the What and the How
 {

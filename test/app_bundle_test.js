@@ -87,7 +87,7 @@ window.Capacitor = { isNativePlatform: function(){ return true; }, getPlatform: 
   await pg.keyboard.press('Escape');
   await pg.waitForFunction(() => !document.getElementById('pending') && document.querySelectorAll('.home .msg.coach').length >= 1, null, { timeout: 15000 });
   for (let i = 0; i < 50 && !cl.seen.length; i++) await pg.waitForTimeout(100);
-  ok(cl.seen.length >= 1 && /Take your time/.test(await pg.textContent('.home .msg.coach >> nth=-1')), 'MAIA answers in the app once permission is given');
+  ok(cl.seen.length >= 1 && /Take your time/.test(await pg.textContent('.home .msg.coach >> nth=-1')), 'Maia answers in the app once permission is given');
   await pg.waitForTimeout(800); await pg.screenshot({ path: path.join(SHOTS, 'A2-design-app.png') });
 
   await pg.click('#nav [data-view=you]');

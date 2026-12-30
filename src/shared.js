@@ -16,6 +16,9 @@ var LID = (function () {
   function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; }
   function elementDef(name) { return ELEMENTS.filter(function (e) { return e.element === name; })[0]; }
   function areaDef(name) { return FW.areas.filter(function (a) { return a.area === name; })[0]; }
+  /* An area renamed in the framework keeps its old rows: they are read under the new name. */
+  function normArea(name) { var a = FW.areas.filter(function (x) { return x.was && x.was === name; })[0]; return a ? a.area : name; }
+  function time(iso) { var t = new Date(iso).getTime(); return isNaN(t) ? 0 : t; }
   function mine(d, table, userId) { return d.rows(table).filter(function (r) { return r.UserID === userId; }); }
   function need(v, what) { if (v === undefined || v === null || String(v).trim() === '') throw new Error(what + ' is required.'); return v; }
 
@@ -25,6 +28,7 @@ var LID = (function () {
     var user = mine(d, 'Users', userId)[0];
     if (!user) throw new Error('No design found for that key.');
     var commitments = mine(d, 'Commitments', userId);
+    mine(d, 'BeliefExploration', userId).concat(mine(d, 'ChosenBeliefs', userId)).forEach(function (r) { r.Area = normArea(r.Area); });
     return {
       user: user,
       design: mine(d, 'DesignRecord', userId),
@@ -40,7 +44,9 @@ var LID = (function () {
       reviews: mine(d, 'Reviews', userId),
       goals: mine(d, 'Goals', userId).filter(function (g) { return g.Status !== 'Removed'; }),
       experiences: mine(d, 'LifeExperiences', userId).filter(function (x) { return x.Status !== 'Removed'; }),
-      visits: mine(d, 'Sessions', userId).map(function (s) { return s.StartedAt; }).slice(-400)
+      visits: mine(d, 'Sessions', userId).map(function (s) { return s.StartedAt; }).slice(-400),
+      decisions: mine(d, 'Decisions', userId).filter(function (x) { return x.Status !== 'Removed'; }),
+      insights: mine(d, 'Insights', userId).filter(function (x) { return x.Status !== 'Removed' && x.Text; })
     };
   }
 
@@ -88,9 +94,11 @@ var LID = (function () {
   var PATHS = {
     why: WHY_PATH.concat(HOW_PATH, ['Key Activities', 'Resources', 'Methods']),
     how: HOW_PATH.concat(WHY_PATH, ['Key Activities', 'Resources', 'Methods']),
-    what: WHAT_PATH.concat(HOW_PATH, WHY_PATH)
+    what: WHAT_PATH.concat(HOW_PATH, WHY_PATH),
+    // A decision with a clock on it: the elements that sharpen a choice most come first.
+    decide: ['Core Beliefs', 'Purpose', 'Governing Principles', 'Strategy', 'exploration', 'Vision', 'Relationships', 'Key Activities', 'Resources', 'Methods']
   };
-  var ENTRIES = { why: 'the foundation (the Core Beliefs Exploration)', how: 'the How', what: 'the What and their Inputs' };
+  var ENTRIES = { why: 'the foundation (the Core Beliefs Exploration)', how: 'the How', what: 'the What and their Inputs', decide: 'a decision in front of them (the shorter route: the elements that most sharpen the choice first)' };
   /* Where the person chose to begin. Older designs that began with the Exploration count as the foundation. */
   function entryOf(state) {
     var e = getPrefs(state.user).entry;
@@ -124,6 +132,10 @@ var LID = (function () {
     if (prefs.focus === 'exploration') return 'begin';
     if (p.allDrafted) return 'checkin';
     if (!p.entry) return 'start';
+    if (p.entry === 'decide') {
+      var dec = openDecisions(state)[0];
+      if (dec && !dec.CardAt && !p.steps.some(function (s) { return s.key !== 'exploration' && s.done; })) return 'decide:' + dec.DecisionID;
+    }
     for (var i = state.exploration.length - 1; i >= 0; i--) {
       var area = state.exploration[i].Area;
       if (!cb[area]) return 'explore:' + area;
@@ -133,6 +145,7 @@ var LID = (function () {
     return 'element:' + p.next.key;
   }
   function areaState(state, area) {
+    area = normArea(area);
     var rows = state.exploration.filter(function (r) { return r.Area === area; });
     var lenses = FW.lenses.map(function (l) {
       var r = rows.filter(function (x) { return Number(x.LensOrder) === l.order; })[0];
@@ -144,7 +157,7 @@ var LID = (function () {
     var current = lenses.filter(function (l) { return !l.covered; })[0] || null;
     var started = rows.length > 0;
     return {
-      area: area, lenses: lenses, current: current, started: started,
+      area: area, lenses: lenses, current: current, started: started, last: lenses.filter(function (l) { return !l.covered; }).length === 1,
       complete: !current, coveredCount: lenses.filter(function (l) { return l.covered; }).length,
       chosen: latestChosen(state, area), isCustom: rows.some(function (r) { return truthy(r.IsCustomArea); }) || !areaDef(area)
     };
@@ -164,7 +177,7 @@ var LID = (function () {
       Is18OrOlder: 'TRUE', PlainStyle: truthy(a.plain) ? 'TRUE' : 'FALSE'
     };
     d.insert('Users', u);
-    if (a.pressing && String(a.pressing).trim()) parkProblem(d, { userId: u.UserID, description: a.pressing });
+    if (a.pressing && String(a.pressing).trim()) parkProblem(d, { userId: u.UserID, description: a.pressing, deadline: a.deadline });
     return u;
   }
   function updateUser(d, a) {
@@ -227,7 +240,7 @@ var LID = (function () {
     }
   }
   function startArea(d, a) {
-    var area = need(a.area, 'Area').trim();
+    var area = normArea(need(a.area, 'Area').trim());
     var st = areaState(getState(d, a), area);
     var ctx = 'explore:' + area;
     if (!getMessages(d, { userId: a.userId, context: ctx }).length) {
@@ -265,22 +278,92 @@ var LID = (function () {
     updateUser(d, { userId: a.userId, patch: { CurrentFocus: 'Exploration · ' + area } });
     return getState(d, a);
   }
+  /* Later areas can be lighter: the person picks the lenses that matter here and lets the rest go. */
+  function chooseLenses(d, a) {
+    var area = normArea(need(a.area, 'Area'));
+    var keep = [].concat(a.keep || []).map(Number);
+    if (!keep.length) throw new Error('Choose at least one lens.');
+    var st = areaState(getState(d, a), area);
+    var dropped = st.lenses.filter(function (l) { return !l.covered && keep.indexOf(l.order) < 0; });
+    dropped.forEach(function (l) { writeLens(d, { userId: a.userId, area: area, lensOrder: l.order, skipped: true, status: 'Skipped' }); });
+    var after = areaState(getState(d, a), area);
+    note(d, { userId: a.userId, sessionId: a.sessionId, context: 'explore:' + area },
+      'The person chose the lenses that matter for this area: ' + st.lenses.filter(function (l) { return keep.indexOf(l.order) >= 0; }).map(function (l) { return l.lens; }).join(', ') + '.' +
+      (after.current ? ' Now: lens ' + after.current.order + ' of 7 · ' + after.current.lens + '.' : ''));
+    return getState(d, a);
+  }
+  /* Sentences the person pins while exploring: what they inherited, what they're keeping, what they're setting down. */
+  var INSIGHT_KINDS = { inherited: 'Inherited', keeping: 'Keeping', setting: 'Setting down' };
+  function pinInsight(d, a) {
+    var kind = INSIGHT_KINDS[a.kind] ? a.kind : 'keeping';
+    var text = str(need(a.text, 'Text'), 400);
+    d.insert('Insights', { InsightID: uid(), UserID: a.userId, Area: normArea(str(a.area, 80)), Kind: kind, Text: text, Source: str(a.source, 80), Status: 'Pinned', CreatedAt: now() });
+    return getState(d, a);
+  }
+  function unpinInsight(d, a) {
+    d.update('Insights', function (r) { return r.InsightID === a.insightId && r.UserID === a.userId; }, { Status: 'Removed' });
+    return getState(d, a);
+  }
   function saveChosenBelief(d, a) {
-    var row = { ChoiceID: uid(), UserID: a.userId, Area: need(a.area, 'Area'), ChosenBelief: need(a.belief, 'Belief'), Why: a.why || '', ApprovedAt: now() };
+    var row = { ChoiceID: uid(), UserID: a.userId, Area: normArea(need(a.area, 'Area')), ChosenBelief: need(a.belief, 'Belief'), Why: a.why || '', ApprovedAt: now() };
     d.insert('ChosenBeliefs', row);
     note(d, { userId: a.userId, sessionId: a.sessionId, context: 'explore:' + a.area },
       'The person closed this area and saved their chosen belief: "' + row.ChosenBelief + '"' + (row.Why ? ' Why: "' + row.Why + '"' : ''));
     return getState(d, a);
   }
+  function dateOnly(v) { v = String(v || '').trim().slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : ''; }
   function parkProblem(d, a) {
-    d.insert('ParkedProblems', { ProblemID: uid(), UserID: a.userId, Description: need(a.description, 'Description').trim(), ParkedAt: now(), Status: 'Parked', ResolvedAt: '', ResolutionNote: '' });
+    d.insert('ParkedProblems', { ProblemID: uid(), UserID: a.userId, Description: need(a.description, 'Description').trim(), ParkedAt: now(), Status: 'Parked', ResolvedAt: '', ResolutionNote: '', Deadline: dateOnly(a.deadline) });
     return a.returnState ? getState(d, a) : true;
   }
   function updateProblem(d, a) {
-    var patch = { Status: a.status };
+    var patch = {};
+    if (a.status) patch.Status = a.status;
+    if (a.deadline !== undefined) patch.Deadline = dateOnly(a.deadline);
     if (a.status === 'Resolved') patch.ResolvedAt = now();
     if (a.note !== undefined) patch.ResolutionNote = a.note;
+    if (!Object.keys(patch).length) return getState(d, a);
     d.update('ParkedProblems', function (r) { return r.ProblemID === a.problemId && r.UserID === a.userId; }, patch);
+    return getState(d, a);
+  }
+  /* ---------- decisions: options weighed against the design, never decided for the person ---------- */
+  function openDecisions(state) { return (state.decisions || []).filter(function (x) { return x.Status === 'Open'; }); }
+  function daysLeft(date, nowMs) { var t = time(date + 'T23:59:59'); return t ? Math.ceil((t - (nowMs || Date.now())) / 86400000) : null; }
+  function cleanOptions(list) { return [].concat(list || []).map(function (o) { return str(o, 160); }).filter(Boolean).filter(function (o, i, all) { return all.indexOf(o) === i; }).slice(0, 5); }
+  function saveDecision(d, a) {
+    var title = str(a.title, 200);
+    var problem = a.problemId ? mine(d, 'ParkedProblems', a.userId).filter(function (p) { return p.ProblemID === a.problemId; })[0] : null;
+    var existing = a.decisionId ? mine(d, 'Decisions', a.userId).filter(function (x) { return x.DecisionID === a.decisionId; })[0] : null;
+    if (a.decisionId && !existing) throw new Error('That decision is no longer here.');
+    if (!title && existing) title = existing.Title;
+    if (!title && problem) title = str(problem.Description, 200);
+    if (!title) throw new Error('Name the decision.');
+    var deadline = a.deadline !== undefined ? dateOnly(a.deadline) : existing ? existing.Deadline : problem ? problem.Deadline : '';
+    var row = { Title: title, Options: JSON.stringify(cleanOptions(a.options !== undefined ? a.options : existing ? parseJSON(existing.Options, []) : [])), Deadline: deadline, UpdatedAt: now() };
+    var id;
+    if (existing) { id = existing.DecisionID; d.update('Decisions', function (x) { return x.DecisionID === id; }, row); }
+    else {
+      id = uid();
+      d.insert('Decisions', Object.assign({ DecisionID: id, UserID: a.userId, ProblemID: problem ? problem.ProblemID : '', Card: '', CardAt: '', Status: 'Open', Choice: '', Reflection: '', CreatedAt: now() }, row));
+      if (problem && problem.Status === 'Parked') d.update('ParkedProblems', function (p) { return p.ProblemID === problem.ProblemID; }, { Status: 'Revisited' });
+      note(d, { userId: a.userId, sessionId: a.sessionId, context: 'decide:' + id }, 'The person opened a decision to weigh against their design: "' + title + '".');
+    }
+    return { state: getState(d, a), decisionId: id };
+  }
+  function updateDecision(d, a) {
+    var dec = mine(d, 'Decisions', a.userId).filter(function (x) { return x.DecisionID === a.decisionId; })[0];
+    if (!dec) throw new Error('That decision is no longer here.');
+    var was = dec.Status, chosen = dec.Choice;
+    var status = ['Open', 'Decided', 'Let go', 'Removed'].indexOf(a.status) >= 0 ? a.status : dec.Status;
+    var patch = { Status: status, UpdatedAt: now() };
+    if (a.choice !== undefined) patch.Choice = str(a.choice, 300);
+    if (a.reflection !== undefined) patch.Reflection = str(a.reflection, 2000);
+    d.update('Decisions', function (x) { return x.DecisionID === dec.DecisionID; }, patch);
+    if (status !== was && status !== 'Open') {
+      note(d, { userId: a.userId, sessionId: a.sessionId, context: 'decide:' + dec.DecisionID },
+        status === 'Decided' ? 'The person decided: "' + (patch.Choice || chosen) + '"' + (patch.Reflection ? ' Why: "' + patch.Reflection + '"' : '') : 'The person let this decision go.');
+      if (dec.ProblemID) d.update('ParkedProblems', function (p) { return p.ProblemID === dec.ProblemID && p.UserID === a.userId; }, { Status: 'Resolved', ResolvedAt: now(), ResolutionNote: status === 'Decided' ? 'Decided: ' + (patch.Choice || chosen) : 'Let go' });
+    }
     return getState(d, a);
   }
   function addCommitment(d, a) {
@@ -313,7 +396,8 @@ var LID = (function () {
       var area = ctx.slice(8);
       var st = areaState(state, area);
       var def = areaDef(area);
-      var firstEver = state.exploration.filter(function (r) { return r.Area !== area; }).length === 0 && state.chosen.length === 0 && !getPrefs(state.user).premiseHeard;
+      var firstEver = state.exploration.filter(function (r) { return r.Area !== area; }).length === 0 && state.chosen.length === 0 && !state.premiseHeard;
+      var later = state.chosen.some(function (c) { return c.Area !== area; });
       parts.push('FOCUS: the Core Beliefs Exploration, area "' + area + '"' + (def ? '' : ' (an area the person named themselves)') + '.');
       if (def && def.weight === 'Tender') parts.push('This is a tender area. Slow down, check in, and make skipping easy.');
       if (area === 'God') parts.push('Every answer is welcome here, including none, doubt and searching. Explore origins and coherence; never evaluate the belief itself.');
@@ -325,11 +409,17 @@ var LID = (function () {
       if (st.current) {
         parts.push('CURRENT ' + lensPrompt(st.current));
         if (st.lenses.some(function (l) { return l.order > st.current.order && l.covered; })) parts.push('They skipped this lens earlier and have chosen to come back to it. Welcome that lightly, without asking why they skipped it, and begin gently. After it, the app returns them to where they were.');
-        parts.push('Stay with this lens only, one or two questions at a time. The app records the person\'s replies under this lens. When it feels explored, invite them to tap "Next lens" (or "Skip this lens" if it is hard). Do not move to the next lens yourself.');
+        parts.push('Stay with this lens only, one focused question at a time. The app records the person\'s replies under this lens. ' + (later
+          ? 'This is not their first area, so keep it light: after one substantive answer, reflect it back in a sentence and offer a choice: go deeper here, or continue to the next lens.'
+          : 'After a substantive answer and at most one follow-up, reflect the lens back in a sentence and offer a choice: go deeper, or continue.') +
+          ' When it feels explored, invite them to tap "' + (st.last ? 'Finish this lens' : 'Next lens') + '" (or "Skip this lens" if it is hard). Do not move to the next lens yourself.');
       } else {
         parts.push('All seven lenses are explored. Reflect the patterns you notice (echoes, contrasts, inherited beliefs that shrink them) as observations, then invite the person to close the area: one sentence on what they now choose to believe about ' + area + ' and why. They save it with the "Close this area" button, which saves only what they approve.');
       }
       if (st.chosen) parts.push('They already closed this area once with: "' + st.chosen.ChosenBelief + '". They may be revisiting it.');
+      var pins = (state.insights || []).filter(function (x) { return x.Area === area; });
+      if (pins.length) parts.push('Sentences they pinned in this area (their own words, sorted by them): ' + pins.map(function (x) { return INSIGHT_KINDS[x.Kind] + ': "' + clip(x.Text, 200) + '"'; }).join('; ') + '. Build on these; they matter to the person.');
+      parts.push('The person can pin a sentence of their own as inherited, keeping or setting down; the app shows these beside the conversation. When they say something that sounds like one of those, you may invite them to pin it.');
     } else if (ctx.indexOf('element:') === 0) {
       var name = ctx.slice(8);
       var e = elementDef(name);
@@ -338,7 +428,19 @@ var LID = (function () {
       parts.push('Defining question: ' + e.definingQuestion);
       parts.push('A strong draft: ' + e.strongDraft);
       parts.push(step.statement ? 'Their current statement (v' + step.version + ', ' + step.status + '): "' + step.statement + '"' : 'Nothing saved yet for this element.');
-      if (name === 'Core Beliefs') parts.push('Synthesize from the chosen beliefs of the Exploration: look across them for themes about self, others and the universe, and help the person distill 3–7 Core Belief statements in their own words.');
+      if (name === 'Core Beliefs' && state.chosen.length) parts.push('Synthesize from the chosen beliefs of the Exploration: look across them for themes about self, others and the universe, and help the person distill 3–7 Core Belief statements in their own words.');
+      if (name === 'Core Beliefs' && !state.chosen.length) parts.push('They have not explored any area of belief yet' + (p.entry === 'decide' ? ', because they chose the shorter route for a decision in front of them' : '') + '. Draw out a provisional first set directly: ask what they hold as true about themselves, others and the world, one question at a time, using what is alive for them' + (p.entry === 'decide' ? ' (the decision is a good lens: which beliefs make the choice hard?)' : '') + '. Say lightly that the Core Beliefs Exploration can deepen these later.');
+      if (name === 'Core Beliefs') {
+        var cbRow = designMap(state)[name];
+        var freshB = state.chosen.filter(function (c) { return !cbRow || time(c.ApprovedAt) > time(cbRow.UpdatedAt); });
+        if (cbRow && freshB.length) parts.push('New chosen beliefs since their last Core Beliefs version: ' + freshB.map(function (c) { return c.Area + ': "' + c.ChosenBelief + '"'; }).join('; ') + '. Offer to fold them in: does each one fit an existing statement, sharpen one, or call for a new one?');
+        var keepers = (state.insights || []).filter(function (x) { return x.Kind === 'keeping'; }).slice(-8);
+        if (keepers.length) parts.push('Sentences they pinned as keeping while exploring: ' + keepers.map(function (x) { return '"' + clip(x.Text, 160) + '"'; }).join('; ') + '.');
+      }
+      var rip = ripples(state)[name];
+      if (rip) parts.push('Since this version was saved, they revised ' + rip.join(' and ') + ', which this element rests on. Help them check whether ' + name + ' still rests on it: name what still holds and what may need to change. If it all still holds, they can tap "Still holds" beneath the conversation.');
+      var since = step.statement ? inputsSince(state, (designMap(state)[name] || {}).UpdatedAt) : [];
+      if (since.length) parts.push('New in their Inputs since this version: ' + since.join('; ') + '. Where one bears on ' + name + ', ask about it and gently suggest whether it calls for iterating the statement.');
       if (name === 'Resources') parts.push('Draw on their strengths and personality results and their learning & skills log (below, if any) to help them take an immodest, honest inventory. Results are self-reported lenses, not verdicts.');
       if (name === 'Resources' && p.entry === 'what' && !step.statement) parts.push('They chose to begin with what is tangible, and this is their first element. Start with what they already have: strengths, skills, knowledge, assets, access, results from any strengths or personality tests they have taken. As things surface, invite them to record them in Inputs (strengths and personality tests, the learning and skills log, goals, life experiences) so the coach can draw on them; the app shows an "Open Inputs" button beneath this conversation. Keep it light, concrete and immodest.');
       if ((name === 'Vision' || name === 'Purpose') && state.goals.some(function (g) { return g.Horizon === 'long' || g.Horizon === 'life'; })) parts.push('Their long-term and life-long goals (below) hold vivid imaginings of the future and of who they hope to become: rich material here. Ask what those imaginings reveal, rather than copying them in.');
@@ -353,12 +455,12 @@ var LID = (function () {
         pending.map(function (r) { return '"' + r.ActionText.replace(' ⟨Skill⟩', '') + '"' + (r.UserNote === 'Adapted' ? ' (adapted in their own words)' : '') + ' — from the card "' + r.Title + ': ' + clip(r.Body, 300) + '", serving their ' + (r.TracesTo || 'Why'); }).join('; '));
       if (e.layer === 'What') {
         var open = state.parked.filter(function (x) { return x.Status !== 'Resolved'; });
-        if (open.length) parts.push('The What layer has arrived. Bring back the parked problems listed above when it fits, and work them through the design they have built.');
+        if (open.length) parts.push('Bring back the pressing problems and decisions listed above when it fits, and weigh them against the design they have built.');
       }
       parts.push('When the person has material for a draft, invite them to tap "Capture a draft": the app proposes wording from their own words for them to edit and approve. Never say you have saved anything yourself.');
     } else if (ctx === 'begin') {
       var cbA = Object.keys(chosenByArea(state));
-      var heard = getPrefs(state.user).premiseHeard;
+      var heard = state.premiseHeard;
       var built = p.steps.filter(function (s) { return s.key !== 'exploration' && s.done; }).map(function (s) { return s.name; });
       parts.push('FOCUS: the Design page, where the person begins and continues the Core Beliefs Exploration. Beneath this conversation the app shows the suggested areas as stones to tap, a field to name an area of their own, and' + (cbA.length ? ' a "Move on to Core Beliefs" button.' : ' nothing else yet.'));
       if (built.length && !cbA.length) parts.push('They arrive at the foundation after designing ' + built.join(', ') + '. Connect the two lightly: what they have built above will be tested against what they find here.');
@@ -370,25 +472,30 @@ var LID = (function () {
       } else {
         parts.push('Areas closed so far: ' + cbA.join(', ') + '. Reflect briefly on any theme you notice across their chosen beliefs, as an observation. Depth over coverage: a few areas (three or more is a good guide) let real patterns show before they distill Core Beliefs, but they decide. Ask which area they would like to explore next, or whether they feel ready to move on to Core Beliefs.');
       }
-      parts.push('To start an area they tap its stone or name it in the field below; the conversation then moves into that area. If they name an area in chat, warmly point them to the stone or the field. Do not begin the first lens here.');
+      parts.push('To start an area they tap its stone, or name it in the field or in chat; the conversation then moves into that area. Do not begin the first lens here.');
     } else if (ctx.indexOf('today:') === 0) {
       var mo = momentum(state);
       var where = homeContext(state);
       parts.push('FOCUS: the Design page, at the start of today\'s visit. The app has just greeted them: "Good ' + partOfDay() + ', ' + state.user.Name + '. What part of your design would you like to work on today?" Help them choose one focus for today. Listen for what is alive for them and connect it to a place in their design: an element, an area of the Exploration, their Inputs, a check-in or a congruence review. Draw on their Inputs when it helps (a goal coming due, a journal theme, a result that bears on it). Keep it light and brief: a sentence or two of framing, not the work itself.');
       parts.push('Where they left off: ' + (where.indexOf('element:') === 0 ? where.slice(8) : where.indexOf('explore:') === 0 ? 'the ' + where.slice(8) + ' area of the Exploration' : where === 'begin' ? 'the Core Beliefs Exploration' : where === 'checkin' ? 'living with a complete v1 design' : 'not begun') + '. Their v1 design is ' + scoreV1(state).pct + '% complete.');
+      var decs = openDecisions(state);
+      if (decs.length) parts.push('Decisions in front of them: ' + decs.map(function (x) { var dl = x.Deadline ? daysLeft(x.Deadline) : null; return '"' + clip(x.Title, 120) + '" (decide:' + x.DecisionID + (dl !== null ? ', ' + (dl >= 0 ? dl + ' days left' : 'deadline passed') : '') + ')'; }).join('; ') + '. If it is pressing for them, offer to weigh it against their design.');
       if (mo) parts.push('Their design has held still for ' + mo.days + ' days. If they seem unsure, offer one or two easy, concrete first steps, never a lecture. Easy steps the app suggests: ' + mo.steps.map(function (x) { return x.label; }).join('; ') + '.');
-      parts.push('When they have chosen, or you can name a clear fit, end your reply with one line in exactly this form, and nothing after it: [[open:TARGET]] where TARGET is one of: element:<one of the nine element names>, explore:<an area of the Exploration>, begin (choose an area of the Exploration), checkin, iterate (a congruence review), inputs:tests, inputs:goals, inputs:experiences, inputs:journal or inputs:growth. The app turns that line into a button for them to tap; never mention the brackets or the button. At most two such lines in a reply. Do not begin the element\'s questions here: the conversation continues there.');
+      parts.push('When they have chosen, or you can name a clear fit, end your reply with one line in exactly this form, and nothing after it: [[open:TARGET]] where TARGET is one of: element:<one of the nine element names>, explore:<an area of the Exploration>, begin (choose an area of the Exploration), decide:<a decision id from the list above>, checkin, iterate (a congruence review), inputs:tests, inputs:goals, inputs:experiences, inputs:journal or inputs:growth. The app turns that line into a button for them to tap; never mention the brackets or the button. At most two such lines in a reply. Do not begin the element\'s questions here: the conversation continues there.');
     } else if (ctx === 'start') {
       var parkedNow = state.parked.filter(function (x) { return x.Status !== 'Resolved'; }).length;
       parts.push('FOCUS: the Design page, at the very start of their design. The person has just read the app\'s short guide to the framework. Welcome them warmly by name, briefly, in your own words, with the invitation "Consider yourself an iterative design."');
-      if (parkedNow) parts.push('They named something pressing when they signed up (listed above). Acknowledge it warmly in one sentence: it is held safely, and it will be worked through the design when the What layer arrives. Offer no fixes for it here.');
-      parts.push('Then invite them to choose where to begin. Beneath this conversation the app shows three ways in as cards to tap: (1) lighter, more tangible reflections at the What layer and their Inputs: the strengths, resources, goals and experiences they already have; (2) the How layer: the principles they live by, where their time and energy go, and who walks with them; (3) the deeper, more challenging excavation of the Core Beliefs Exploration at the foundation. All three lead through the whole framework, and the foundation holds everything up, so they will reach it whichever way they come in. Ask what feels right today. If they answer in chat, reflect it and point them to the matching card. Do not begin the work of any layer here. Keep this to a few short paragraphs.');
+      if (parkedNow) parts.push('They named something pressing when they signed up (listed above). Acknowledge it warmly in one sentence: it is held safely, and they can weigh it against their design whenever they like; a fourth card offers a shorter route that starts from it. Offer no fixes for it here.');
+      parts.push('Then invite them to choose where to begin. Beneath this conversation the app shows ' + (parkedNow ? 'four' : 'three') + ' ways in as cards to tap: (1) lighter, more tangible reflections at the What layer and their Inputs: the strengths, resources, goals and experiences they already have; (2) the How layer: the principles they live by, where their time and energy go, and who walks with them; (3) the deeper, more challenging excavation of the Core Beliefs Exploration at the foundation' + (parkedNow ? '; (4) starting from the decision in front of them: a shorter route that drafts the elements that most sharpen a choice first (Core Beliefs, Purpose, Governing Principles), useful when there is a deadline' : '') + '. All of them lead through the whole framework, and the foundation holds everything up, so they will reach it whichever way they come in. Ask what feels right today. If they answer in chat, reflect it and point them to the matching card. Do not begin the work of any layer here. Keep this to a few short paragraphs.');
     } else if (ctx === 'iterate') {
       parts.push(iterateFocus(state));
     } else if (ctx === 'alignment') {
       parts.push('FOCUS: the Alignment check. A first draft of all nine elements exists. Review the stack together, top-down and bottom-up, one break at a time: an activity that serves no strategy, a Governing Principle with no root in the Why, a goal that does not advance the Purpose, a part of the foundation with nothing built on it. Name each break plainly and kindly and ask what the person makes of it. Changes are saved by revisiting the element.');
     } else if (ctx === 'checkin') {
-      parts.push('FOCUS: Living with the design. A short check-in: what did they do, what did they learn, what will they change? Use their design as the lens for any decision they bring. Ask about their open commitments.');
+      parts.push('FOCUS: Living with the design. A short check-in: what did they do, what did they learn, what will they change? Use their design as the lens for any decision they bring. Ask about their open commitments.' +
+        (state.sameSitting ? ' They were working on their design moments ago, so do not ask about their week: ask what they want to carry from what they just did.' : ''));
+    } else if (ctx.indexOf('decide:') === 0) {
+      parts.push(decideFocus(state, ctx.slice(7)));
     } else if (ctx === 'remodel') {
       parts.push('FOCUS: a Remodel. Life has shifted or the design no longer fits. Name this as normal and good: deconstructing and rebuilding is part of the framework. Revisit from the top (the Why), asking what still holds and what has changed. Changes are saved by revisiting each element.');
     }
@@ -420,14 +527,26 @@ var LID = (function () {
     }
     var parked = state.parked.filter(function (x) { return x.Status !== 'Resolved'; });
     if (parked.length) {
-      L.push(p.whatOpen ? '## Parked What problems (the What layer has arrived: work them through the design when it fits)' : '## Parked What problems (held until the What layer; offer no fixes before then)');
-      parked.forEach(function (x) { L.push('- ' + clip(x.Description, 300)); });
+      L.push('## Pressing problems they named (held, not forgotten: they can weigh any of them against their design in the decision workspace at any time; offer no generic tips or quick fixes)');
+      parked.forEach(function (x) { var dl = x.Deadline ? daysLeft(x.Deadline) : null; L.push('- ' + clip(x.Description, 300) + (x.Deadline ? ' (to decide by ' + x.Deadline + (dl !== null ? ', ' + (dl >= 0 ? dl + ' days from today' : 'already passed') : '') + ')' : '')); });
+    }
+    var decs = (state.decisions || []).filter(function (x) { return x.Status !== 'Removed'; }).slice(-4);
+    if (decs.length) {
+      L.push('## Decisions they are weighing against the design');
+      decs.forEach(function (x) { L.push('- "' + clip(x.Title, 160) + '" · ' + x.Status + (x.Deadline ? ' · by ' + x.Deadline : '') + (parseJSON(x.Options, []).length ? ' · options: ' + parseJSON(x.Options, []).join(' / ') : '') + (x.Choice ? ' · chose: ' + clip(x.Choice, 160) : '')); });
     }
     var openC = state.commitments.filter(function (c) { return c.Status === 'Open'; }).slice(-3);
     if (openC.length) {
       L.push('## Open commitments');
       openC.forEach(function (c) { L.push('- ' + clip(c.Commitment, 200) + ' (from ' + String(c.CreatedAt).slice(0, 10) + ')'); });
     }
+    var learned = state.commitments.filter(function (c) { return c.Status !== 'Open' && c.Reflection; }).slice(-3);
+    if (learned.length) {
+      L.push('## Small steps they closed, and what they learned (their words; it feeds the design)');
+      learned.forEach(function (c) { L.push('- ' + clip(c.Commitment, 140) + ' · ' + c.Status + ' · learned: "' + clip(c.Reflection, 260) + '"'); });
+    }
+    var rips = ripples(state);
+    if (Object.keys(rips).length) L.push('Elements to check against a revised foundation: ' + Object.keys(rips).map(function (k) { return k + ' (rests on the revised ' + rips[k].join(', ') + ')'; }).join('; ') + '.');
     var bb = badgeBoard(state);
     L.push('Design v1: ' + bb.score.pct + '% complete' + (bb.score.complete ? ' (v1 is complete; the work now is iteration, awareness, expansion and congruence)' : '') + '. Badges earned: ' + bb.earned + ' of ' + bb.total + '. If a milestone comes up naturally, celebrate it warmly and specifically; never make the work about points.');
     var inp = inputsBlock(state);
@@ -441,12 +560,13 @@ var LID = (function () {
     L.push('');
     L.push(focusBlock(state, ctx));
     L.push('');
-    L.push('Messages that begin with "[note]" are written by the app, not the person: they mark lens changes and saves. Never quote them back.');
+    L.push('Messages that begin with "[note]" are written by the app, not the person: they mark lens changes and saves. Never quote them back, and never attribute their wording to the person.');
     L.push('Format: plain conversational text, short paragraphs, no headings. Light emphasis with *italics* is fine.');
     return L.join('\n');
   }
 
-  function toModelMessages(history) {
+  function toModelMessages(history, sit) {
+    sit = sit || {};
     var out = [];
     history.forEach(function (m) {
       var role = m.Role === 'assistant' ? 'assistant' : 'user';
@@ -454,17 +574,35 @@ var LID = (function () {
       if (out.length && out[out.length - 1].role === role) out[out.length - 1].content += '\n\n' + content;
       else out.push({ role: role, content: content });
     });
-    if (!out.length || out[0].role !== 'user') out.unshift({ role: 'user', content: '[note] The person opened this session.' });
-    if (out[out.length - 1].role !== 'user') out.push({ role: 'user', content: '[note] The person has returned to this conversation. Reconnect briefly: recall where you left off and ask what has changed.' });
+    var opening = sit.same ? '[note] The person moved here' + (sit.from ? ' from ' + sit.from : '') + ' in the same sitting. No welcome or greeting: begin the work with one focused question.' : '[note] The person opened this session.';
+    if (!out.length) out.push({ role: 'user', content: opening });
+    else if (out[0].role !== 'user') out.unshift({ role: 'user', content: '[note] The person opened this session.' });
+    if (out[out.length - 1].role !== 'user') out.push({ role: 'user', content: sit.same
+      ? '[note] The person came back to this conversation within the same sitting. Do not welcome them back or ask what has changed since last time: pick up the thread with one focused question.'
+      : '[note] The person has returned to this conversation after a while. Reconnect briefly: recall where you left off and ask what has changed.' });
     return out;
   }
 
   /* Prepare one coaching turn. mode: 'chat' (with message), 'open' (no message), 'draft' (propose wording). */
+  var SITTING_MS = 2 * 3600 * 1000;
+  /* Whether the person has been working on their design within the last couple of hours, and where. */
+  function sitting(d, userId, ctx) {
+    var msgs = mine(d, 'Messages', userId), last = null;
+    msgs.forEach(function (m) { if (!last || time(m.Timestamp) > time(last.Timestamp)) last = m; });
+    var t = last ? time(last.Timestamp) : 0;
+    return { same: !!t && Date.now() - t < SITTING_MS, from: last && last.Context !== ctx ? ctxLabel(last.Context) : '' };
+  }
   function coachPrepare(d, a) {
     var ctx = need(a.context, 'context');
     var state = getState(d, a);
     var mode = a.mode || 'chat';
     if (mode === 'review') return reviewPrepare(d, a);
+    if (ctx.indexOf('decide:') === 0 && !mine(d, 'Decisions', a.userId).some(function (x) { return x.DecisionID === ctx.slice(7); })) throw new Error('That decision is no longer here.');
+    var sit = sitting(d, a.userId, ctx);
+    state.sameSitting = sit.same;
+    // Heard the premise of the Exploration already? Read it from the work itself, so it never repeats.
+    state.premiseHeard = getPrefs(state.user).premiseHeard || state.exploration.length > 0 || state.chosen.length > 0 ||
+      mine(d, 'Messages', a.userId).some(function (m) { return m.Role === 'assistant' && (m.Context === 'begin' || m.Context.indexOf('explore:') === 0); });
     if (mode === 'step') {
       var talk = getMessages(d, { userId: a.userId, context: ctx, limit: 16 });
       var sm = toModelMessages(talk.concat([{ Role: 'user', Content: '[note] The person tapped "End session".' }]));
@@ -489,11 +627,16 @@ var LID = (function () {
       addMessage(d, a.userId, a.sessionId, ctx, 'user', msg);
     }
     var history = getMessages(d, { userId: a.userId, context: ctx, limit: 40 });
-    var messages = toModelMessages(history);
+    var messages = toModelMessages(history, sit);
+    if (mode === 'card') {
+      if (ctx.indexOf('decide:') !== 0) throw new Error('A decision card belongs to a decision.');
+      messages[messages.length - 1].content += '\n\n' + cardTask(state, ctx.slice(7));
+    }
     if (mode === 'draft') {
       var task;
       if (ctx.indexOf('explore:') === 0) {
-        task = 'TASK FOR THE APP (not a chat reply): From this conversation, propose the one-sentence belief the person seems to be choosing about "' + ctx.slice(8) + '", and the reason they gave, using their own words as much as possible. Reply with exactly two lines:\nBelief: <one sentence>\nWhy: <one sentence>\nIf they have not yet said enough to do this honestly, reply with exactly: NOT_ENOUGH';
+        var areaPins = (state.insights || []).filter(function (x) { return x.Area === ctx.slice(8); });
+        task = (areaPins.length ? 'They pinned these sentences while exploring: ' + areaPins.map(function (x) { return INSIGHT_KINDS[x.Kind] + ': "' + x.Text + '"'; }).join('; ') + '. ' : '') + 'TASK FOR THE APP (not a chat reply): From this conversation, propose the one-sentence belief the person seems to be choosing about "' + ctx.slice(8) + '", and the reason they gave, using their own words as much as possible. Reply with exactly two lines:\nBelief: <one sentence>\nWhy: <one sentence>\nIf they have not yet said enough to do this honestly, reply with exactly: NOT_ENOUGH';
       } else {
         var e = elementDef(ctx.slice(8));
         task = 'TASK FOR THE APP (not a chat reply): Propose a draft of ' + e.element + ' for the person to edit, built from their own words in this conversation and their design record. Aim for: ' + e.strongDraft + ' Keep their phrasing; do not add beliefs, values or goals they did not express. Output only the draft text, with no preamble, quotes or commentary. Use short lines or "- " bullets if the element has several statements. If they have not yet said enough to draft honestly, reply with exactly: NOT_ENOUGH';
@@ -508,11 +651,97 @@ var LID = (function () {
     if (ctx.indexOf('explore:') === 0) return 'Exploring ' + ctx.slice(8);
     if (ctx.indexOf('element:') === 0) return ctx.slice(8);
     if (ctx.indexOf('today:') === 0) return 'the Design page';
+    if (ctx.indexOf('decide:') === 0) return 'a decision';
     return { begin: 'the Exploration', start: 'choosing a way in', checkin: 'a check-in', alignment: 'the alignment check', remodel: 'a remodel', iterate: 'iteration' }[ctx] || ctx;
   }
   function recentTalk(d, userId, ctx) {
     var rows = mine(d, 'Messages', userId).filter(function (m) { return m.Context !== ctx && !/^\[note\]/.test(String(m.Content || '')); });
-    return rows.slice(-24).map(function (m) { return { who: m.Role === 'assistant' ? 'MAIA' : 'Them', where: ctxLabel(m.Context), when: String(m.Timestamp || '').slice(0, 10), text: m.Content }; });
+    return rows.slice(-24).map(function (m) { return { who: m.Role === 'assistant' ? 'Maia' : 'Them', where: ctxLabel(m.Context), when: String(m.Timestamp || '').slice(0, 10), text: m.Content }; });
+  }
+
+  /* ---------- the decision workspace ---------- */
+  function decisionById(state, id) { return (state.decisions || []).filter(function (x) { return x.DecisionID === id; })[0]; }
+  var SHARPENS = ['Core Beliefs', 'Purpose', 'Governing Principles', 'Strategy'];
+  function decideFocus(state, id) {
+    var dec = decisionById(state, id);
+    if (!dec) return 'FOCUS: a decision that is no longer here.';
+    var p = progress(state), opts = parseJSON(dec.Options, []), dl = dec.Deadline ? daysLeft(dec.Deadline) : null;
+    var missing = SHARPENS.filter(function (k) { var s0 = p.steps.filter(function (x) { return x.key === k; })[0]; return !s0.done; });
+    var L = [];
+    L.push('FOCUS: the decision workspace, for a decision in front of the person: "' + dec.Title + '".' +
+      (opts.length ? ' Options they named: ' + opts.join(' / ') + '.' : ' They have not named the options yet: begin by asking what the real options are (there are often more than two).') +
+      (dec.Deadline ? ' To decide by ' + dec.Deadline + (dl !== null ? ' (' + (dl >= 0 ? dl + ' days from today' : 'the date has passed') + ')' : '') + '.' : ''));
+    if (dec.Status !== 'Open') L.push('This decision is ' + dec.Status.toLowerCase() + (dec.Choice ? ': they chose "' + dec.Choice + '"' : '') + '. Help them live with it and learn from it, and notice what it teaches about their design.');
+    L.push('Your role: help them weigh each option against the design they have so far. Never recommend, rank or choose an option, and never hint at which you would pick. For each option, explore fit (where it serves elements they have drafted, in their own words), tension (where it pulls against them) and unknowns (phrased as questions they could answer). Offer a small experiment that would teach them something before they decide: a conversation, a trial day, a number to check.');
+    L.push('A good exercise when it fits: picture an ordinary Tuesday evening a year from now on each path. Where are they, with whom, how do they feel at 9pm? Then ask which sounds more like the person they described in their design.');
+    L.push('Use the decision as an opening, not only a problem: nudge them, lightly and more than once over the conversation, to consider how each option aligns strategically with their Purpose' + (p.steps.filter(function (x) { return x.key === 'Purpose'; })[0].done ? '' : ' (not yet drafted: use what they say matters most, and invite them to draft it)') + ' and which path would make their design more congruent: Why, How and What sounding together. If the decision reveals something about the design itself (a belief, a principle, a trade-off), name it and invite them to carry it into that element.');
+    if (missing.length) L.push('Elements that would sharpen this choice are not drafted yet: ' + missing.join(', ') + '. Say once, lightly, that this weighing is provisional until they exist.' +
+      (dl !== null && dl <= 60 ? ' The deadline is close, so offer the shorter route: draft these first, in this order, explaining in a sentence how each one would sharpen this particular choice.' : ' Invite them to draft them when it feels right.') +
+      ' To offer one, ' + "end your reply with one line in exactly this form, and nothing after it: [[open:element:NAME]] with NAME one of " + missing.join(', ') + '. The app turns that line into a button; never mention the brackets or the button. At most two such lines.');
+    L.push('When they have explored the options, invite them to tap "Update the decision card": the app saves fit, tension, unknowns and an experiment for each option as a card they can revisit and revise. When they are ready, they record their choice with "I\'ve decided". Never say you have saved anything yourself.');
+    if (dec.Card) {
+      var c = parseJSON(dec.Card, {});
+      L.push('Their current decision card (' + String(dec.CardAt).slice(0, 10) + '): ' + (c.options || []).map(function (o) { return o.option + ': fit ' + (o.fit || []).map(function (f) { return f.note; }).join('; ') + ' | tension ' + (o.tensions || []).map(function (f) { return f.note; }).join('; ') + ' | unknowns ' + (o.unknowns || []).join('; '); }).join(' || '));
+    }
+    return L.join('\n');
+  }
+  function cardTask(state, id) {
+    var dec = decisionById(state, id);
+    return 'TASK FOR THE APP (not a chat reply): Write the decision card for "' + (dec ? dec.Title : '') + '" from this conversation and their design record. Never recommend, rank or favor an option. For each option the person is weighing (use their names for them), give: "fit" (where it serves an element of their design, with the element name and a short note in their words), "tensions" (where it pulls against an element), "unknowns" (questions they could answer to learn more) and "experiment" (one small way to learn something before deciding). Add "question": the one question that would most help them choose, and "provisional": one sentence on what is provisional because parts of the design are not drafted yet (empty if nothing is). Use the element names exactly. Reply with only one JSON object, no prose: ' +
+      '{"options": [{"option": "...", "fit": [{"element": "Purpose", "note": "..."}], "tensions": [{"element": "Strategy", "note": "..."}], "unknowns": ["...?"], "experiment": "..."}], "question": "...?", "provisional": ""}. Keep notes to a short clause. If they have not named or explored any options yet, reply with exactly: NOT_ENOUGH';
+  }
+  function cardRecord(d, a, prepared, text) {
+    if (/^NOT_ENOUGH/.test(text)) return { notEnough: true };
+    var j;
+    try { j = extractJSON(text); } catch (e) { throw Object.assign(new Error('The decision card came back in an unexpected shape. Try again.'), { code: 'bad_shape' }); }
+    var names = ELEMENTS.map(function (e) { return e.element; });
+    var note1 = function (f) { return { element: names.indexOf(f && f.element) >= 0 ? f.element : '', note: clip(f && (f.note || f.text) || f, 200) }; };
+    var card = {
+      options: (j.options || []).slice(0, 5).map(function (o) {
+        return { option: clip(o.option || o.name, 120), fit: (o.fit || []).slice(0, 4).map(note1), tensions: (o.tensions || o.tension || []).slice(0, 4).map(note1),
+          unknowns: (o.unknowns || []).slice(0, 4).map(function (u) { return clip(u, 200); }), experiment: clip(o.experiment, 240) };
+      }).filter(function (o) { return o.option; }),
+      question: clip(j.question, 240), provisional: clip(j.provisional, 300)
+    };
+    if (!card.options.length) throw Object.assign(new Error('The decision card came back in an unexpected shape. Try again.'), { code: 'bad_shape' });
+    var id = prepared.context.slice(7);
+    var dec = mine(d, 'Decisions', a.userId).filter(function (x) { return x.DecisionID === id; })[0];
+    var opts = parseJSON(dec.Options, []);
+    card.options.forEach(function (o) { if (opts.indexOf(o.option) < 0 && opts.length < 5) opts.push(o.option); });
+    d.update('Decisions', function (x) { return x.DecisionID === id; }, { Card: JSON.stringify(card), CardAt: now(), Options: JSON.stringify(opts), UpdatedAt: now() });
+    note(d, { userId: a.userId, sessionId: a.sessionId, context: prepared.context }, 'The app updated the decision card from this conversation.');
+    return { card: card, state: getState(d, a) };
+  }
+
+  /* ---------- ripples: an element built on something since revised ---------- */
+  function restsOn(e, f) { var le = LAYERS.indexOf(e.layer), lf = LAYERS.indexOf(f.layer); return lf < le || (lf === le && e.layer === 'Why' && f.order < e.order); }
+  function ripples(state) {
+    var dm = designMap(state), ok = getPrefs(state.user).ripplesOk, out = {};
+    ELEMENTS.forEach(function (e) {
+      var row = dm[e.element]; if (!row || !String(row.Statement).trim()) return;
+      var checked = Math.max(time(row.UpdatedAt), time(ok[e.element]));
+      var changed = ELEMENTS.filter(function (f) { var fr = dm[f.element]; return restsOn(e, f) && fr && Number(fr.Version) > 1 && time(fr.UpdatedAt) > checked; });
+      if (changed.length) out[e.element] = changed.map(function (f) { return f.element; });
+    });
+    return out;
+  }
+  function checkRipple(d, a) {
+    var e = elementDef(need(a.element, 'Element'));
+    if (!e) throw new Error('Unknown element: ' + a.element);
+    var rip = ripples(getState(d, a))[e.element] || [];
+    note(d, { userId: a.userId, sessionId: a.sessionId, context: 'element:' + e.element }, 'The person wants to check ' + e.element + ' against the revised ' + (rip.join(' and ') || 'foundation') + '.');
+    return { context: 'element:' + e.element };
+  }
+  /* What arrived in the person's Inputs after a moment (an element's last version). */
+  function inputsSince(state, iso) {
+    var t = time(iso), out = [];
+    if (!t) return out;
+    state.assessments.forEach(function (r) { if (r.Summary && time(r.UpdatedAt) > t) { var td = testDef(r.Test); out.push((td ? td.name : r.Test) + ' results: ' + clip(r.Summary, 140)); } });
+    (state.goals || []).forEach(function (g) { if (time(g.CreatedAt) > t) out.push('a goal: "' + clip(g.Title, 100) + '"'); else if (g.Status === 'Done' && time(g.UpdatedAt) > t) out.push('a goal accomplished: "' + clip(g.Title, 100) + '"'); });
+    (state.experiences || []).forEach(function (x) { if (time(x.CreatedAt) > t) out.push('a life experience: "' + clip(x.Title, 100) + '"'); });
+    state.growth.forEach(function (g) { if (time(g.CreatedAt) > t) out.push(g.Kind.toLowerCase() + ': "' + clip(g.Title, 100) + '"'); });
+    state.journal.forEach(function (j) { if (truthy(j.CoachCanRead) && time(j.CreatedAt) > t) out.push('a journal entry: "' + clip(j.Entry, 120) + '"'); });
+    return out.slice(-6);
   }
 
   /* A draft looks unfinished when it ran out of room, or ends on a heading or a dangling clause ("Saying no to:"). */
@@ -525,6 +754,7 @@ var LID = (function () {
     text = String(text || '').trim();
     meta = meta || {};
     if (prepared.mode === 'review') return reviewRecord(d, a, text);
+    if (prepared.mode === 'card') return cardRecord(d, a, prepared, text);
     if (prepared.mode === 'step') {
       var step = text.replace(/^step:\s*/i, '').replace(/^["“]|["”]$/g, '').trim();
       return { step: /^NONE\b/i.test(step) ? '' : step.slice(0, 300) };
@@ -538,7 +768,7 @@ var LID = (function () {
       }
       return { draft: text, unfinished: !!meta.cut || looksUnfinished(text) };
     }
-    if (!text) throw Object.assign(new Error('MAIA could not answer just now. Try again.'), { status: 503 });
+    if (!text) throw Object.assign(new Error('Maia could not answer just now. Try again.'), { status: 503 });
     var m = addMessage(d, a.userId, a.sessionId, prepared.context, 'assistant', text);
     if ((prepared.context === 'begin' || prepared.context.indexOf('explore:') === 0) && text) {
       var u = mine(d, 'Users', a.userId)[0];
@@ -561,7 +791,7 @@ var LID = (function () {
     { key: 'review', label: 'Review reminders', hint: 'A congruence review every two weeks, and a deeper look at your Why each quarter.' },
     { key: 'commitments', label: 'Small steps', hint: 'A check on steps you committed to more than a week ago.' },
     { key: 'inputs', label: 'Inputs', hint: 'Suggestions to add strengths results or log what you are learning.' },
-    { key: 'momentum', label: 'Easy ways back in', hint: 'When your design has held still for a while, MAIA suggests a few small steps.' }
+    { key: 'momentum', label: 'Easy ways back in', hint: 'When your design has held still for a while, Maia suggests a few small steps.' }
   ];
   function getPrefs(user) {
     var p = parseJSON(user && user.Prefs, {}) || {};
@@ -571,7 +801,9 @@ var LID = (function () {
       guideSeen: p.guideSeen === true, premiseHeard: p.premiseHeard === true, focus: p.focus || '', entry: p.entry || '',
       seenRelease: p.seenRelease || '', explored: Array.isArray(p.explored) ? p.explored : [],
       badges: p.badges && typeof p.badges === 'object' && !Array.isArray(p.badges) ? p.badges : {},
-      aiConsent: typeof p.aiConsent === 'string' ? p.aiConsent : '' };
+      aiConsent: typeof p.aiConsent === 'string' ? p.aiConsent : '',
+      ripplesOk: p.ripplesOk && typeof p.ripplesOk === 'object' && !Array.isArray(p.ripplesOk) ? p.ripplesOk : {},
+      v1Seen: p.v1Seen === true };
   }
   function savePrefs(d, a) {
     var cur = getPrefs(mine(d, 'Users', a.userId)[0]);
@@ -591,7 +823,10 @@ var LID = (function () {
       // Badges, once earned, stay earned, with the day they were first noticed.
       badges: (function () { var b = Object.assign({}, cur.badges); [].concat(next.award || []).forEach(function (k) { k = String(k).slice(0, 40); if (BADGE_KEYS[k] && !b[k]) b[k] = now().slice(0, 10); }); return b; })(),
       // Permission to send what the person shares to the AI provider: the moment it was given, or '' once withdrawn.
-      aiConsent: next.aiConsent !== undefined ? (next.aiConsent ? (cur.aiConsent || now()) : '') : cur.aiConsent
+      aiConsent: next.aiConsent !== undefined ? (next.aiConsent ? (cur.aiConsent || now()) : '') : cur.aiConsent,
+      // "Still holds": an element checked against a revised foundation counts as checked from now.
+      ripplesOk: (function () { var r = Object.assign({}, cur.ripplesOk); if (next.rippleOk && elementDef(next.rippleOk)) r[next.rippleOk] = now(); return r; })(),
+      v1Seen: next.v1Seen !== undefined ? !!next.v1Seen : cur.v1Seen
     };
     var patch = { Prefs: JSON.stringify(merged) };
     if (next.focus) patch.CurrentFocus = /^element:/.test(next.focus) ? next.focus.slice(8) : 'Core Beliefs Exploration';
@@ -722,7 +957,14 @@ var LID = (function () {
     if (h === 'long') return { when: str(v.when, 40), picture: str(v.picture, 8000), truths: (v.truths || []).map(function (t) { return str(t, 300); }).filter(Boolean).slice(0, 12) };
     return { place: str(v.place, 200), become: str(v.become), character: str(v.character), companions: str(v.companions), experiences: str(v.experiences), approach: str(v.approach) };
   }
+  /* A quick goal: a name and a date; the horizon follows from how far away the date is. */
+  function quickHorizon(date) { var dl = daysLeft(date); return dl === null ? 'short' : dl <= 90 ? 'short' : dl <= 360 ? 'mid' : dl <= 5 * 366 ? 'long' : 'life'; }
   function saveGoal(d, a) {
+    if (truthy(a.quick)) {
+      var qd = dateOnly(a.date);
+      a.horizon = qd ? quickHorizon(qd) : 'short';
+      a.details = a.horizon === 'short' ? { timeBound: qd } : a.horizon === 'mid' ? { by: qd, keyResults: [] } : a.horizon === 'long' ? { when: qd.slice(0, 4), truths: [] } : { become: '' };
+    }
     var h = a.horizon;
     if (!HORIZONS[h]) throw new Error('Choose a goal horizon.');
     var details = cleanDetails(h, a.details);
@@ -744,10 +986,12 @@ var LID = (function () {
   var EXPERIENCE_KINDS = ['Adventure', 'Travel', 'Nature', 'Creative', 'Learning', 'People', 'Service', 'Body', 'Other'];
   function saveExperience(d, a) {
     var title = str(need(a.title, 'Title'), 200);
-    var done = truthy(a.done);
+    var past = truthy(a.past);
+    var done = past || truthy(a.done);
     var row = { Title: title, Description: str(a.description), Category: EXPERIENCE_KINDS.indexOf(a.category) >= 0 ? a.category : '', TargetWhen: str(a.targetWhen, 60),
-      Impediments: str(a.impediments), Actions: str(a.actions), Status: done ? 'Done' : 'Open', CompletedOn: done ? (str(a.completedOn, 10) || now().slice(0, 10)) : '',
+      Impediments: str(a.impediments), Actions: str(a.actions), Status: done ? 'Done' : 'Open', CompletedOn: done ? (str(a.completedOn, 10) || (past ? '' : now().slice(0, 10))) : '',
       Learned: str(a.learned), UpdatedAt: now() };
+    if (past) row.TargetWhen = 'past';
     var exists = a.experienceId && mine(d, 'LifeExperiences', a.userId).some(function (x) { return x.ExperienceID === a.experienceId; });
     if (exists) d.update('LifeExperiences', function (x) { return x.ExperienceID === a.experienceId && x.UserID === a.userId; }, row);
     else d.insert('LifeExperiences', Object.assign({ ExperienceID: uid(), UserID: a.userId, CreatedAt: now() }, row));
@@ -913,9 +1157,14 @@ var LID = (function () {
     var areas = Object.keys(chosenByArea(state)).length;
     var drafted = p.steps.filter(function (s) { return s.key !== 'exploration' && s.done; });
     var approved = drafted.filter(function (s) { return s.status === 'Approved'; }).length;
-    // Exploration up to 10 (three areas), each element 9 for a draft and 1 more once approved.
-    var pts = Math.min(areas, 3) / 3 * 10 + drafted.length * 9 + approved;
-    return { pct: Math.round(pts), areas: areas, drafted: drafted.length, approved: approved, complete: drafted.length === 9 && areas > 0 };
+    // Exploration up to 10: a closed area is worth a third of it, and every lens explored on the way counts a little.
+    var cb = chosenByArea(state);
+    var lensWork = state.exploration.filter(function (r) { return !cb[r.Area] && r.LensStatus === 'Explored'; }).length;
+    var explore = Math.min(10, Math.min(areas, 3) / 3 * 10 + lensWork * 0.5 + Math.min((state.insights || []).length, 6) * 0.25);
+    // Each element: 9 for a draft and 1 more once approved. Version one is laid with nine drafts on a chosen belief: that is 100%.
+    var pts = explore + drafted.length * 9 + approved;
+    var complete = drafted.length === 9 && areas > 0;
+    return { pct: complete ? 100 : Math.min(99, Math.round(pts)), areas: areas, drafted: drafted.length, approved: approved, complete: complete, lenses: lensWork };
   }
 
   /* ---------- badges: six paths, each in three tiers ---------- */
@@ -1049,7 +1298,7 @@ var LID = (function () {
       if (lastWhy && (nowMs - lastWhy) / 86400000 > 90) out.push({ type: 'review', text: 'A season has passed since your Why last changed. Does it still hold?', action: 'design', cta: 'Revisit your Why' });
     }
     if (on('reflection') && age > 2 && (!lastJournal || daysSince(lastJournal.CreatedAt, nowMs) > 7)) {
-      out.push({ type: 'reflection', text: lastJournal ? 'A week since your last journal entry. A few lines is plenty.' : 'Try the journal: a few honest lines between sessions give MAIA more to work with.', action: 'journal', cta: 'Write' });
+      out.push({ type: 'reflection', text: lastJournal ? 'A week since your last journal entry. A few lines is plenty.' : 'Try the journal: a few honest lines between sessions give Maia more to work with.', action: 'journal', cta: 'Write' });
     }
     if (on('commitments')) {
       var stale = state.commitments.filter(function (c) { return c.Status === 'Open' && daysSince(c.CreatedAt, nowMs) > 7; });
@@ -1057,7 +1306,7 @@ var LID = (function () {
     }
     if (on('inputs')) {
       var have = state.assessments.filter(function (r) { return r.Summary; }).length;
-      if (p.whatOpen && !have) out.push({ type: 'inputs', text: 'Your design has reached the What. Strengths results will sharpen Resources and MAIA\'s suggestions.', action: 'tests', cta: 'Add results' });
+      if (p.whatOpen && !have) out.push({ type: 'inputs', text: 'Your design has reached the What. Strengths results will sharpen Resources and Maia\'s suggestions.', action: 'tests', cta: 'Add results' });
       else if (p.allDrafted && !state.growth.length) out.push({ type: 'inputs', text: 'Log something you\'ve learned or a skill you\'re building. It feeds Resources and future suggestions.', action: 'growth', cta: 'Log it' });
     }
     return out;
@@ -1103,14 +1352,16 @@ var LID = (function () {
 
   var WRITES = { createUser: 1, updateUser: 1, saveElement: 1, startArea: 1, advanceLens: 1, reopenLens: 1, saveChosenBelief: 1, parkProblem: 1, updateProblem: 1, addCommitment: 1, updateCommitment: 1, startSession: 1,
     savePrefs: 1, saveAssessment: 1, clearAssessment: 1, addJournal: 1, updateJournal: 1, addGrowth: 1, updateGrowth: 1, respondRec: 1,
-    saveGoal: 1, removeGoal: 1, saveExperience: 1, removeExperience: 1 };
+    saveGoal: 1, removeGoal: 1, saveExperience: 1, removeExperience: 1,
+    chooseLenses: 1, pinInsight: 1, unpinInsight: 1, saveDecision: 1, updateDecision: 1, checkRipple: 1 };
   var ACTIONS = {
     getState: getState, getMessages: getMessages, createUser: createUser, updateUser: updateUser, saveElement: saveElement,
     startArea: startArea, advanceLens: advanceLens, reopenLens: reopenLens, saveChosenBelief: saveChosenBelief, parkProblem: parkProblem,
     updateProblem: updateProblem, addCommitment: addCommitment, updateCommitment: updateCommitment, startSession: startSession,
     savePrefs: savePrefs, saveAssessment: saveAssessment, clearAssessment: clearAssessment, addJournal: addJournal, updateJournal: updateJournal,
     addGrowth: addGrowth, updateGrowth: updateGrowth, respondRec: respondRec,
-    saveGoal: saveGoal, removeGoal: removeGoal, saveExperience: saveExperience, removeExperience: removeExperience
+    saveGoal: saveGoal, removeGoal: removeGoal, saveExperience: saveExperience, removeExperience: removeExperience,
+    chooseLenses: chooseLenses, pinInsight: pinInsight, unpinInsight: unpinInsight, saveDecision: saveDecision, updateDecision: updateDecision, checkRipple: checkRipple
   };
 
   return {
@@ -1121,6 +1372,7 @@ var LID = (function () {
     TESTS: TESTS, testDef: testDef, summarizeAssessment: summarizeAssessment, validateAssessment: validateAssessment, parseJSON: parseJSON,
     NUDGE_TYPES: NUDGE_TYPES, getPrefs: getPrefs, computeNudges: computeNudges, latestReview: latestReview, homeContext: homeContext, whatsNew: whatsNew, RELEASES: RELEASES,
     scoreV1: scoreV1, badgeBoard: badgeBoard, BADGES: BADGES, TIERS: TIERS, momentum: momentum, partOfDay: partOfDay,
-    HORIZONS: HORIZONS, EXPERIENCE_KINDS: EXPERIENCE_KINDS, PATHS: PATHS
+    HORIZONS: HORIZONS, EXPERIENCE_KINDS: EXPERIENCE_KINDS, PATHS: PATHS,
+    ripples: ripples, openDecisions: openDecisions, daysLeft: daysLeft, INSIGHT_KINDS: INSIGHT_KINDS, normArea: normArea, ENTRIES: ENTRIES
   };
 })();

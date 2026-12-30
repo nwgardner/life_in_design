@@ -52,7 +52,7 @@ async function fails(p) { try { await p; return null; } catch (e) { return e.mes
   ok(snap.profiles.length === 1 && snap.journal_entries.length === 0, "the snapshot holds only the caller's rows");
   const here = snap.messages.filter((m) => m.context === 'explore:Money');
   ok(here.length === 2 && here[0].content === 'first' && here[1].content === 'second', 'the snapshot holds the whole conversation asked for, in order');
-  ok(snap.messages.some((m) => m.context === 'element:Vision' && m.content === 'other'), 'and the latest words from other conversations, so MAIA remembers across them');
+  ok(snap.messages.some((m) => m.context === 'element:Vision' && m.content === 'other'), 'and the latest words from other conversations, so Maia remembers across them');
   await asUser(db, A, (tx) => tx.query(`insert into public.messages (message_id, context, role, content) select gen_random_uuid(), 'element:Purpose', 'user', 'old ' || g from generate_series(1, 40) g`));
   await asUser(db, A, (tx) => tx.query(`insert into public.messages (message_id, context, role, content) values (gen_random_uuid(), 'element:Purpose', 'user', '[note] app text')`));
   const snap2 = (await asUser(db, A, (tx) => tx.query(`select public.my_snapshot('explore:Money') s`))).rows[0].s;

@@ -1,57 +1,101 @@
 [
-  {
-    "id": "2026-11-11",
-    "since": "2026-11-11T19:08:57Z",
-    "title": "New rooms in your design",
-    "intro": "A few things have been added since you were last here. Each one feeds your coach, so your conversations can go further.",
-    "items": [
-      {
-        "key": "goals",
-        "title": "Goals at four horizons",
-        "where": "Inputs → Goals",
-        "body": "A SMART goal for the next few months, an objective with key results for the year, a vivid picture of life a few years out, and a life-long reflection on who you hope to become. Each asks what's in the way, and what you'll do.",
-        "view": "inputs",
-        "tab": "goals"
-      },
-      {
-        "key": "experiences",
-        "title": "Life experiences",
-        "where": "Inputs → Life experiences",
-        "body": "A ledger for the experiences you want to live, from \"still ahead\" to \"lived\", with what each one taught you.",
-        "view": "inputs",
-        "tab": "experiences"
-      },
-      {
-        "key": "open-path",
-        "title": "Open at every level",
-        "where": "Design → Your path",
-        "body": "Work on any part of your pyramid whenever you feel ready. Tap any step on your path, and your coach will help it trace back to the foundation.",
-        "view": "home",
-        "spot": "path"
-      }
-    ]
-  },
-  {
-    "id": "2026-11-23",
-    "since": "2026-11-23T16:00:00Z",
-    "title": "Meet MAIA, and stones along the way",
-    "intro": "Your coach has a name, the Design page starts fresh each visit, and there's a new way to see how far your design has come.",
-    "items": [
-      {
-        "key": "maia",
-        "title": "Meet MAIA",
-        "where": "Design",
-        "body": "Your coach is now MAIA. Each visit begins with a fresh greeting and one question: what part of your design would you like to work on today? MAIA takes you there, and when a question is still waiting for your answer, MAIA waits with it.",
-        "view": "home",
-        "spot": "today"
-      },
-      {
-        "key": "badges",
-        "title": "Badges",
-        "where": "Badges",
-        "body": "See how close your first full design is, and earn stones along six paths: The First Design, The Living Design, Awareness, Expansion, Congruence and Rhythm. Each has a Pebble, a Stone and a Cairn.",
-        "view": "badges"
-      }
-    ]
-  }
+ {
+  "id": "2026-11-11",
+  "since": "2026-11-11T19:08:57Z",
+  "title": "New rooms in your design",
+  "intro": "A few things have been added since you were last here. Each one feeds your coach, so your conversations can go further.",
+  "items": [
+   {
+    "key": "goals",
+    "title": "Goals at four horizons",
+    "where": "Inputs → Goals",
+    "body": "A SMART goal for the next few months, an objective with key results for the year, a vivid picture of life a few years out, and a life-long reflection on who you hope to become. Each asks what's in the way, and what you'll do.",
+    "view": "inputs",
+    "tab": "goals"
+   },
+   {
+    "key": "experiences",
+    "title": "Life experiences",
+    "where": "Inputs → Life experiences",
+    "body": "A ledger for the experiences you want to live, from \"still ahead\" to \"lived\", with what each one taught you.",
+    "view": "inputs",
+    "tab": "experiences"
+   },
+   {
+    "key": "open-path",
+    "title": "Open at every level",
+    "where": "Design → Your path",
+    "body": "Work on any part of your pyramid whenever you feel ready. Tap any step on your path, and your coach will help it trace back to the foundation.",
+    "view": "home",
+    "spot": "path"
+   }
+  ]
+ },
+ {
+  "id": "2026-11-23",
+  "since": "2026-11-23T16:00:00Z",
+  "title": "Meet Maia, and stones along the way",
+  "intro": "Your coach has a name, the Design page starts fresh each visit, and there's a new way to see how far your design has come.",
+  "items": [
+   {
+    "key": "maia",
+    "title": "Meet Maia",
+    "where": "Design",
+    "body": "Your coach is now Maia. Each visit begins with a fresh greeting and one question: what part of your design would you like to work on today? Maia takes you there, and when a question is still waiting for your answer, Maia waits with it.",
+    "view": "home",
+    "spot": "today"
+   },
+   {
+    "key": "badges",
+    "title": "Badges",
+    "where": "Badges",
+    "body": "See how close your first full design is, and earn stones along six paths: The First Design, The Living Design, Awareness, Expansion, Congruence and Rhythm. Each has a Pebble, a Stone and a Cairn.",
+    "view": "badges"
+   }
+  ]
+ },
+ {
+  "id": "2026-12-30",
+  "since": "2026-12-30T22:00:00Z",
+  "title": "Your design as a compass",
+  "intro": "Thanks to our testers: weigh real decisions against your design, pick up where you left off, and shape your design more directly.",
+  "items": [
+   {
+    "key": "decisions",
+    "title": "Weigh a decision against your design",
+    "where": "Journey",
+    "body": "Anything pressing can now be weighed against your design at any stage, with a date if it has one. Maia sets each option against what matters to you (fit, tension, unknowns and a small experiment) and saves it as a decision card. Maia never decides for you.",
+    "view": "parked"
+   },
+   {
+    "key": "continuity",
+    "title": "Pick up where you left off",
+    "where": "Design",
+    "body": "Coming back after a while, the Design page shows what you last made, the small step you set yourself (how did it go?), anything you're deciding and its date, and one way forward. Within the same sitting, Maia skips the welcome.",
+    "view": "home"
+   },
+   {
+    "key": "record-edit",
+    "title": "Edit, compare and restore",
+    "where": "Record",
+    "body": "Edit any element directly, see what changed between versions, and restore an earlier one. When you revise something an element rests on, Record asks whether it still holds.",
+    "view": "design"
+   },
+   {
+    "key": "pins",
+    "title": "Pin what you're noticing",
+    "where": "Exploration",
+    "body": "While exploring an area, pin a sentence of your own as something you inherited, are keeping, or are setting down. Later areas can be lighter: choose the lenses that matter.",
+    "view": "explore"
+   },
+   {
+    "key": "past-and-quick",
+    "title": "Past experiences and quick goals",
+    "where": "Inputs",
+    "body": "Add an experience from your past and what it taught you, or a quick goal with just a name and a date.",
+    "view": "inputs",
+    "tab": "experiences"
+   }
+  ]
+ }
 ]

@@ -87,6 +87,30 @@ L.push(`revoke all on function public.my_snapshot(text) from public, anon;`);
 L.push(`grant execute on function public.my_snapshot(text) to authenticated;`);
 L.push('');
 
+L.push(`-- Settings live in one JSON value. Two requests that change different settings at the same moment must not undo each`);
+L.push(`-- other, so the server sends only what changed and this merges it into the saved copy in one locked step: lists gain`);
+L.push(`-- the new items, groups of settings gain the changed keys, and anything else is replaced.`);
+L.push(`create or replace function public.merge_my_prefs(patch jsonb) returns void
+language plpgsql security invoker set search_path = '' as $$
+declare cur jsonb; k text; v jsonb;
+begin
+  select coalesce(nullif(p.prefs, '')::jsonb, '{}'::jsonb) into cur from public.profiles p where p.user_id = (select auth.uid()) for update;
+  if not found then return; end if;
+  for k, v in select * from jsonb_each(patch) loop
+    if jsonb_typeof(v) = 'array' and jsonb_typeof(cur -> k) = 'array' then
+      cur := jsonb_set(cur, array[k], (cur -> k) || coalesce((select jsonb_agg(e) from jsonb_array_elements(v) e where not ((cur -> k) @> jsonb_build_array(e))), '[]'::jsonb));
+    elsif jsonb_typeof(v) = 'object' and jsonb_typeof(cur -> k) = 'object' then
+      cur := jsonb_set(cur, array[k], (cur -> k) || v);
+    else
+      cur := jsonb_set(cur, array[k], v);
+    end if;
+  end loop;
+  update public.profiles p set prefs = cur::text where p.user_id = (select auth.uid());
+end $$;`);
+L.push(`revoke all on function public.merge_my_prefs(jsonb) from public, anon;`);
+L.push(`grant execute on function public.merge_my_prefs(jsonb) to authenticated;`);
+L.push('');
+
 L.push(`-- Deleting your account from inside the app (App Store rule 5.1.1(v)). Removes the sign-in itself;`);
 L.push(`-- every table's user_id references auth.users on delete cascade, so the whole design goes with it.`);
 L.push(`create or replace function public.delete_my_account() returns void

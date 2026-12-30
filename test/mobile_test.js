@@ -76,10 +76,10 @@ const UID = '44444444-4444-4444-8444-444444444444';
   // 1. The conversation opens at the lens in progress.
   const shown = await pg.$$eval('#stream .msg, #stream .divider', (els) => els.length);
   ok(shown < total && /Show the earlier conversation/.test(await pg.textContent('.earlier')), 'a long Exploration conversation opens folded: ' + shown + ' of ' + total + ' turns shown');
-  ok(/Now: lens 4 of 7 · Society/.test(await pg.textContent('#stream .divider')), 'it starts at the lens in progress (Society)');
+  ok(/Lens 4 of 7 · Society/.test(await pg.textContent('#stream .divider')), 'it starts at the lens in progress (Society)');
   ok(/Explored so far: Father figure, Admired figure\. Skipped: Mother figure\./.test(await pg.textContent('.earlier')), 'a line says what was explored and skipped before');
   const latest = await pg.$eval('#stream .msg.coach:last-of-type', (el) => { const r = el.getBoundingClientRect(); return { top: r.top, h: innerHeight }; });
-  ok(latest.top >= 0 && latest.top < latest.h * 0.7, 'on the phone, the page lands on MAIA\'s latest words, with no scrolling through the history');
+  ok(latest.top >= 0 && latest.top < latest.h * 0.7, 'on the phone, the page lands on Maia\'s latest words, with no scrolling through the history');
   await pg.screenshot({ path: path.join(SHOTS, 'P1-explore-return-phone.png') });
 
   // 2. The reply box stays above the keyboard.
@@ -104,8 +104,8 @@ const UID = '44444444-4444-4444-8444-444444444444';
   await pg.waitForFunction(() => /Lens 2 of 7 · Mother figure/.test((document.querySelector('.chat-head') || {}).textContent || ''), null, { timeout: 15000 });
   await pg.waitForFunction(() => !document.getElementById('pending'), null, { timeout: 15000 });
   const sys = cl.seen[cl.seen.length - 1].body.system.map((x) => x.text).join('\n');
-  ok(/CURRENT Lens 2 of 7 · Mother figure/.test(sys) && /skipped this lens earlier/.test(sys), 'returning to the skipped Mother figure lens makes it current, and MAIA picks it up gently');
-  ok(/returned to the Mother figure lens/.test(await pg.textContent('#stream')), 'the conversation marks the return');
+  ok(/CURRENT Lens 2 of 7 · Mother figure/.test(sys) && /skipped this lens earlier/.test(sys), 'returning to the skipped Mother figure lens makes it current, and Maia picks it up gently');
+  ok(/Back to the Mother figure lens/.test(await pg.textContent('#stream')), 'the conversation marks the return');
   ok(!(await pg.$('[data-act=pickSkipped]')), 'with nothing skipped, the return button goes away');
   await pg.screenshot({ path: path.join(SHOTS, 'P3-lens-return-phone.png') });
   // Show the earlier conversation.

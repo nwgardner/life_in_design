@@ -60,6 +60,11 @@ function supabaseStub(db) {
         const r = await asUser(db, uid, (tx) => tx.query('select public.my_snapshot($1) s', [body.ctx || '']));
         return json(200, r.rows[0].s);
       }
+      if (url.pathname === '/rest/v1/rpc/merge_my_prefs') {
+        calls.prefMerges = (calls.prefMerges || 0) + 1;
+        await asUser(db, uid, (tx) => tx.query('select public.merge_my_prefs($1::jsonb)', [JSON.stringify(body.patch || {})]));
+        res.writeHead(204); return res.end();
+      }
       if (url.pathname === '/rest/v1/rpc/delete_my_account') {
         await asUser(db, uid, (tx) => tx.query('select public.delete_my_account()'));
         res.writeHead(204); return res.end();
@@ -100,6 +105,10 @@ function claudeStub() {
   const reply = (body) => {
     const last = body.messages[body.messages.length - 1].content;
     if (/small, specific step/.test(last)) return /walk/i.test(JSON.stringify(body.messages)) ? 'Take a ten-minute walk after dinner and notice what comes up.' : 'NONE';
+    if (/Write the decision card/.test(last)) return JSON.stringify({
+      options: [{ option: 'Take the promotion', fit: [{ element: 'Strategy', note: 'steady income for the next two years' }], tensions: [{ element: 'Purpose', note: 'less time helping people grow' }], unknowns: ['What would the new role ask of your evenings?'], experiment: 'Ask your manager for a week shadowing the role' },
+                { option: 'Join the nonprofit', fit: [{ element: 'Purpose', note: 'helping people grow, daily' }], tensions: [{ element: 'Strategy', note: 'a pay cut this year' }], unknowns: ['Could you live on the lower salary for a year?'], experiment: 'Spend a day volunteering there' }],
+      question: 'Which Tuesday evening sounds more like the person in your Purpose?', provisional: 'Core Beliefs are not drafted yet.' });
     if (/congruence review/.test(last)) return '```json\n' + JSON.stringify({
       summary: 'Mostly congruent. Email is eating the hours your Purpose needs.',
       trace: [{ item: 'Morning writing', element: 'Key Activities', tracesTo: ['Strategy'], status: 'traced', note: 'core' },
