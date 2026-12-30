@@ -54,6 +54,32 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
     list.push(t);
     return '';
   }
+  // A call that failed doesn't count against the person's limits: they shouldn't pay for our errors.
+  function refundCoach(userId) {
+    const list = coachCalls.get(userId);
+    if (list && list.length) list.pop();
+  }
+  // How long each kind of turn may be. A reply that reaches the limit is continued (up to twice) rather than cut off.
+  const BUDGET = { chat: 1400, open: 1400, draft: 1800, review: 8000, step: 200 };
+  // Ask Claude, continuing a reply that ran out of room. Resolves to { text, cut } where cut means it still didn't finish.
+  async function askWhole(prepared, mode, onWhole) {
+    let messages = prepared.messages, text = '', cut = false;
+    for (let round = 0; round < 3; round++) {
+      const before = text;
+      const r = await ask({
+        guide, context: prepared.system, messages, maxTokens: BUDGET[mode] || 1400,
+        onText: onWhole ? (delta, whole) => onWhole(before + whole) : null
+      });
+      text = before + r.raw;
+      cut = r.stop === 'max_tokens';
+      if (!cut || mode === 'step') break;
+      messages = prepared.messages.concat([
+        { role: 'assistant', content: text },
+        { role: 'user', content: '[note] Your last message was cut off because it ran out of room. Continue it from exactly where it stopped, mid-sentence if need be. Do not repeat anything or add a preamble.' }
+      ]);
+    }
+    return { text: text.trim(), cut };
+  }
 
   // Errors the engine raises are about what the person asked for (a locked element, a missing field): 400s.
   function run(fn) {
@@ -154,28 +180,50 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
     if (requireConsent && !LID.getPrefs(store.rows('Users')[0]).aiConsent) {
       return send(res, 403, { error: 'MAIA needs your permission before your words are sent to the AI that writes its replies.', code: 'ai_consent' });
     }
-    const limit = allowCoach(auth.user.id);
+    const mode = args.mode || 'chat';
+    // Finding the small step already agreed in the conversation is the app's own housekeeping: it doesn't count.
+    const counted = mode !== 'step';
+    const limit = counted ? allowCoach(auth.user.id) : '';
     if (limit) {
       return send(res, 429, { error: limit === 'hour'
-        ? "You've reached the hourly limit for coaching. Take a breath and come back in a little while."
-        : "You've reached today's limit for coaching. Let today's reflections settle, and MAIA will be here tomorrow." });
+        ? "You've reached the hourly limit for coaching. Take a breath and come back in a little while; what you wrote is kept so you can send it then."
+        : "You've reached today's limit for coaching. Let today's reflections settle; what you wrote is kept, and MAIA will be here tomorrow.", code: 'limit' });
     }
-    const prepared = run(() => LID.coachPrepare(store, args));
-    await flush(auth.token, store);
-    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-    const line = (o) => res.write(JSON.stringify(o) + '\n');
+    let prepared;
     try {
-      const maxTokens = args.mode === 'review' ? 2400 : args.mode === 'draft' ? 700 : 900;
-      const stream = args.mode !== 'review' && args.mode !== 'draft';
-      const text = await ask({
-        guide, context: prepared.system, messages: prepared.messages, maxTokens,
-        onText: stream ? (delta, whole) => line({ t: 'text', text: whole }) : null
-      });
-      const result = run(() => LID.coachRecord(store, args, prepared, text));
+      prepared = run(() => LID.coachPrepare(store, args));
+      await flush(auth.token, store);
+    } catch (e) {
+      if (counted) refundCoach(auth.user.id);
+      throw e;
+    }
+    // From here on the person's message is saved; the stream tells the app so.
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    const line = (o) => { try { res.write(JSON.stringify(o) + '\n'); } catch (e) { /* the person left */ } };
+    line({ t: 'saved' });
+    const streamed = mode === 'chat' || mode === 'open';
+    // Turns that aren't shown word by word (drafts, reviews) still send a heartbeat, so nothing in between gives up on them.
+    const beat = streamed ? null : setInterval(() => line({ t: 'wait' }), 8000);
+    try {
+      let result;
+      for (let attempt = 0; ; attempt++) {
+        const r = await askWhole(prepared, mode, streamed ? (whole) => line({ t: 'text', text: whole }) : null);
+        try {
+          result = run(() => LID.coachRecord(store, args, prepared, r.text, { cut: r.cut }));
+          break;
+        } catch (e) {
+          // A review whose answer couldn't be read is asked for once more before giving up.
+          if (mode !== 'review' || attempt >= 1) throw e;
+        }
+      }
       await flush(auth.token, store);
       line({ t: 'done', result: JSON.parse(JSON.stringify(result)) });
     } catch (e) {
+      if (counted) refundCoach(auth.user.id);
+      if (e.status >= 500 && !e.partial) console.error(new Date().toISOString(), 'coach', mode, e.message);
       line({ t: 'error', error: e.message || 'MAIA could not answer just now.' });
+    } finally {
+      if (beat) clearInterval(beat);
     }
     res.end();
   }

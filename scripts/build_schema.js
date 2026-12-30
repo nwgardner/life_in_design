@@ -71,7 +71,10 @@ L.push('');
 
 L.push(`-- Everything one person's request needs, in one call. Runs as the caller, so the own-rows rules apply.`);
 const parts = Object.values(TABLES).map((t) => {
-  const where = t.table === 'messages' ? `t.user_id = (select auth.uid()) and t.context = ctx` : `t.user_id = (select auth.uid())`;
+  // Messages: the whole conversation asked for, plus the latest words from other conversations, so MAIA remembers across them.
+  const where = t.table === 'messages'
+    ? `t.user_id = (select auth.uid()) and (t.context = ctx or t.seq in (select m.seq from public.messages m where m.user_id = (select auth.uid()) and m.context <> ctx and m.content not like '[note]%' order by m.seq desc limit 24))`
+    : `t.user_id = (select auth.uid())`;
   return `    '${t.table}', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.${t.table} t where ${where}), '[]'::jsonb)`;
 });
 L.push(`create or replace function public.my_snapshot(ctx text default '') returns jsonb

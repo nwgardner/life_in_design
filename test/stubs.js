@@ -94,8 +94,12 @@ function supabaseStub(db) {
 // ---- stand-in Claude: streams Server-Sent Events like the Messages API ----
 function claudeStub() {
   const seen = [];
+  // Tests can queue special answers: { text, stop } (e.g. stop: 'max_tokens'), { cut: true } (the stream breaks off
+  // before the model finishes), { hang: true } (no answer at all).
+  const script = [];
   const reply = (body) => {
     const last = body.messages[body.messages.length - 1].content;
+    if (/small, specific step/.test(last)) return /walk/i.test(JSON.stringify(body.messages)) ? 'Take a ten-minute walk after dinner and notice what comes up.' : 'NONE';
     if (/congruence review/.test(last)) return '```json\n' + JSON.stringify({
       summary: 'Mostly congruent. Email is eating the hours your Purpose needs.',
       trace: [{ item: 'Morning writing', element: 'Key Activities', tracesTo: ['Strategy'], status: 'traced', note: 'core' },
@@ -113,18 +117,21 @@ function claudeStub() {
     const body = JSON.parse(await readBody(req));
     seen.push({ headers: req.headers, body });
     if (req.headers['x-api-key'] !== 'test-key') { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'invalid x-api-key' } })); }
+    const turn = script.length ? script.shift() : {};
+    if (turn.hang) return; // never answers
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    const text = reply(body);
+    const text = turn.text !== undefined ? turn.text : reply(body);
     const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(Object.assign({ type }, data))}\n\n`);
     ev('message_start', { message: { id: 'msg_1', role: 'assistant', content: [] } });
     ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
     for (let i = 0; i < text.length; i += 17) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: text.slice(i, i + 17) } });
     ev('content_block_stop', { index: 0 });
-    ev('message_delta', { delta: { stop_reason: 'end_turn' } });
+    if (turn.cut) { setTimeout(() => res.destroy(), 80); return; }
+    ev('message_delta', { delta: { stop_reason: turn.stop || 'end_turn' } });
     ev('message_stop', {});
     res.end();
   };
-  return { handler, seen };
+  return { handler, seen, script };
 }
 
 module.exports = { supabaseStub, claudeStub, readBody };

@@ -50,7 +50,14 @@ async function fails(p) { try { await p; return null; } catch (e) { return e.mes
   await asUser(db, A, (tx) => tx.query(`insert into public.messages (message_id, context, role, content) values (gen_random_uuid(), 'explore:Money', 'user', 'first'), (gen_random_uuid(), 'explore:Money', 'assistant', 'second'), (gen_random_uuid(), 'element:Vision', 'user', 'other')`));
   const snap = (await asUser(db, A, (tx) => tx.query(`select public.my_snapshot('explore:Money') s`))).rows[0].s;
   ok(snap.profiles.length === 1 && snap.journal_entries.length === 0, "the snapshot holds only the caller's rows");
-  ok(snap.messages.length === 2 && snap.messages[0].content === 'first' && snap.messages[1].content === 'second', 'the snapshot keeps messages for one conversation, in order');
+  const here = snap.messages.filter((m) => m.context === 'explore:Money');
+  ok(here.length === 2 && here[0].content === 'first' && here[1].content === 'second', 'the snapshot holds the whole conversation asked for, in order');
+  ok(snap.messages.some((m) => m.context === 'element:Vision' && m.content === 'other'), 'and the latest words from other conversations, so MAIA remembers across them');
+  await asUser(db, A, (tx) => tx.query(`insert into public.messages (message_id, context, role, content) select gen_random_uuid(), 'element:Purpose', 'user', 'old ' || g from generate_series(1, 40) g`));
+  await asUser(db, A, (tx) => tx.query(`insert into public.messages (message_id, context, role, content) values (gen_random_uuid(), 'element:Purpose', 'user', '[note] app text')`));
+  const snap2 = (await asUser(db, A, (tx) => tx.query(`select public.my_snapshot('explore:Money') s`))).rows[0].s;
+  const others = snap2.messages.filter((m) => m.context !== 'explore:Money');
+  ok(others.length === 24 && others[others.length - 1].content === 'old 40' && !others.some((m) => /^\[note\]/.test(m.content)), 'from other conversations: only the latest 24, without the app\'s notes');
   ok(!('seq' in snap.messages[0]) && !('inserted_at' in snap.messages[0]), 'internal columns stay out of the snapshot');
   e = await fails(asUser(db, null, (tx) => tx.query(`select public.my_snapshot('')`)));
   ok(e && /permission denied/.test(e), 'anonymous visitors cannot call the snapshot');

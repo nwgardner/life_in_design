@@ -240,6 +240,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--what);bo
 .msg ul{margin:.5em 0 0;padding-left:1.2em}
 .msg.coach{align-self:flex-start;background:var(--sheet-solid);border:1px solid var(--line);border-radius:6px 26px 24px 22px/6px 24px 26px 22px;font-size:1.02rem}
 .msg.me{align-self:flex-end;background:var(--me);border-radius:26px 6px 22px 24px/24px 6px 26px 22px;white-space:pre-wrap}
+.msg.me.unsent{opacity:.85;border:1.5px dashed var(--rule);background:transparent}
+.unsent-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;font-size:.84rem;color:var(--danger);white-space:normal}
+.warn-note{margin:0;padding:10px 14px;border-radius:14px;background:color-mix(in srgb,var(--danger) 10%,transparent);color:var(--ink);font-size:.92rem}
 .earlier{align-self:center;display:grid;gap:4px;justify-items:center;text-align:center;max-width:60ch}
 .earlier p{font-size:.86rem;margin:0}
 .lens-back{padding:3px 10px;font-size:.78rem;color:var(--how-ink)}
@@ -1121,6 +1124,12 @@ var LID = (function () {
     L.push('Design v1: ' + bb.score.pct + '% complete' + (bb.score.complete ? ' (v1 is complete; the work now is iteration, awareness, expansion and congruence)' : '') + '. Badges earned: ' + bb.earned + ' of ' + bb.total + '. If a milestone comes up naturally, celebrate it warmly and specifically; never make the work about points.');
     var inp = inputsBlock(state);
     if (inp) L.push(inp);
+    var talk = state.recentTalk || [];
+    if (talk.length) {
+      L.push('## From their recent conversations in other parts of the app (most recent last; they said these things, so treat them as known)');
+      talk.forEach(function (m) { L.push('- ' + m.when + ' · ' + m.where + ' · ' + m.who + ': ' + clip(m.text, m.who === 'Them' ? 320 : 200)); });
+    }
+    L.push('Memory: you see the design record, these recent excerpts and this conversation, not every word ever said. Never tell the person they did not say something, never say you cannot see an earlier session, and never take back something they told you. If something they mention is not here, accept it warmly and ask them to say a little more.');
     L.push('');
     L.push(focusBlock(state, ctx));
     L.push('');
@@ -1148,10 +1157,22 @@ var LID = (function () {
     var state = getState(d, a);
     var mode = a.mode || 'chat';
     if (mode === 'review') return reviewPrepare(d, a);
+    if (mode === 'step') {
+      var talk = getMessages(d, { userId: a.userId, context: ctx, limit: 16 });
+      var sm = toModelMessages(talk.concat([{ Role: 'user', Content: '[note] The person tapped "End session".' }]));
+      sm[sm.length - 1].content += '\n\nTASK FOR THE APP (not a chat reply): The person is ending this session and will name one small, specific step to take or reflect on before next time. If, in this conversation, they named or agreed to such a step, state it in one short sentence in their own words, starting with a verb, with no preamble or quotes. If no step was named or agreed, reply with exactly: NONE';
+      return { system: contextBlock(state, ctx), messages: sm, mode: 'step', context: ctx };
+    }
     if (ctx === 'iterate' && !progress(state).allDrafted) throw new Error('Iteration begins once all nine elements have a first draft.');
     if (ctx.indexOf('element:') === 0 && !elementDef(ctx.slice(8))) throw new Error('Unknown element: ' + ctx.slice(8));
     if (mode === 'chat') {
       var msg = need(a.message, 'Message');
+      // A message sent again after a dropped connection may already be saved: don't keep it twice.
+      var prior = getMessages(d, { userId: a.userId, context: ctx }).slice(-1)[0];
+      var already = prior && prior.Role === 'user' && prior.Content === msg && Date.now() - new Date(prior.Timestamp).getTime() < 30 * 60 * 1000;
+      if (already) mode = 'open';
+    }
+    if (mode === 'chat') {
       if (ctx.indexOf('explore:') === 0) {
         var st = areaState(state, ctx.slice(8));
         if (st.current) writeLens(d, { userId: a.userId, area: st.area, lensOrder: st.current.order, append: msg });
@@ -1171,21 +1192,45 @@ var LID = (function () {
       }
       messages[messages.length - 1].content += '\n\n' + task;
     }
+    state.recentTalk = recentTalk(d, a.userId, ctx);
     return { system: contextBlock(state, ctx), messages: messages, mode: mode, context: ctx };
   }
+  /* ---------- memory across conversations: the person's recent words in other threads ---------- */
+  function ctxLabel(ctx) {
+    if (ctx.indexOf('explore:') === 0) return 'Exploring ' + ctx.slice(8);
+    if (ctx.indexOf('element:') === 0) return ctx.slice(8);
+    if (ctx.indexOf('today:') === 0) return 'the Design page';
+    return { begin: 'the Exploration', start: 'choosing a way in', checkin: 'a check-in', alignment: 'the alignment check', remodel: 'a remodel', iterate: 'iteration' }[ctx] || ctx;
+  }
+  function recentTalk(d, userId, ctx) {
+    var rows = mine(d, 'Messages', userId).filter(function (m) { return m.Context !== ctx && !/^\[note\]/.test(String(m.Content || '')); });
+    return rows.slice(-24).map(function (m) { return { who: m.Role === 'assistant' ? 'MAIA' : 'Them', where: ctxLabel(m.Context), when: String(m.Timestamp || '').slice(0, 10), text: m.Content }; });
+  }
 
-  function coachRecord(d, a, prepared, text) {
+  /* A draft looks unfinished when it ran out of room, or ends on a heading or a dangling clause ("Saying no to:"). */
+  function looksUnfinished(text) {
+    var lines = String(text || '').trim().split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    var last = lines[lines.length - 1] || '';
+    return /[:;,–—-]$/.test(last) || /^(and|or|but|to|the|a|of|with|for)$/i.test(last.split(/\s+/).pop() || '');
+  }
+  function coachRecord(d, a, prepared, text, meta) {
     text = String(text || '').trim();
+    meta = meta || {};
     if (prepared.mode === 'review') return reviewRecord(d, a, text);
+    if (prepared.mode === 'step') {
+      var step = text.replace(/^step:\s*/i, '').replace(/^["“]|["”]$/g, '').trim();
+      return { step: /^NONE\b/i.test(step) ? '' : step.slice(0, 300) };
+    }
     if (prepared.mode === 'draft') {
       if (/^NOT_ENOUGH/.test(text)) return { draft: null, notEnough: true };
       if (prepared.context.indexOf('explore:') === 0) {
         var b = (text.match(/Belief:\s*(.+)/i) || [])[1] || text;
         var w = (text.match(/Why:\s*(.+)/i) || [])[1] || '';
-        return { draft: { belief: b.trim(), why: w.trim() } };
+        return { draft: { belief: b.trim(), why: w.trim() }, unfinished: !!meta.cut || !w.trim() && /Why:/i.test(text) };
       }
-      return { draft: text };
+      return { draft: text, unfinished: !!meta.cut || looksUnfinished(text) };
     }
+    if (!text) throw Object.assign(new Error('MAIA could not answer just now. Try again.'), { status: 503 });
     var m = addMessage(d, a.userId, a.sessionId, prepared.context, 'assistant', text);
     if ((prepared.context === 'begin' || prepared.context.indexOf('explore:') === 0) && text) {
       var u = mine(d, 'Users', a.userId)[0];
@@ -1432,7 +1477,7 @@ var LID = (function () {
     var task = [
       'TASK FOR THE APP (not a chat reply): run a congruence review of this person\'s Life Design as an objective evaluator. Be provocative, challenging and guiding, and kind. Ground every point in their own words from the design record and inputs above.',
       '',
-      '1. TRACE. For each distinct item in Key Activities, Methods and Resources (up to 12 items, their wording, shortened), say which How and Why elements it serves. status: "traced" (clearly serves Strategy/Principles and through them the Purpose), "weak" (a loose or assumed link) or "untraced" (no visible link to the How or Why).',
+      '1. TRACE. For each distinct item in Key Activities, Methods and Resources (up to 10 items, their wording, shortened), say which How and Why elements it serves. status: "traced" (clearly serves Strategy/Principles and through them the Purpose), "weak" (a loose or assumed link) or "untraced" (no visible link to the How or Why).',
       '2. ORPHANS. Up to 3 parts of the Why or How that nothing above them carries out (a vision part with no strategy, a principle no activity expresses).',
       '3. CARDS. Up to 6 guidance cards, honoring the depth gradient:',
       '   - Why: at most 1, kind "contemplate". A question that provokes contemplation and elevates the Why. Never propose a belief, vision or purpose for them. action.type "journal" with the question as action.text.',
@@ -1446,23 +1491,54 @@ var LID = (function () {
       '',
       'Reply with only one JSON object, no prose before or after, in this shape:',
       '{"summary": "...", "trace": [{"item": "...", "element": "Key Activities", "tracesTo": ["Strategy", "Purpose"], "status": "traced", "note": "one short clause"}], "orphans": [{"element": "Vision", "text": "...", "note": "..."}], "cards": [{"layer": "How", "kind": "challenge", "title": "short, specific", "body": "two or three sentences in the coach voice", "tracesTo": "Purpose", "action": {"type": "revise", "element": "Strategy", "text": "...", "kind": ""}, "search": ""}]}',
-      'Keep notes short. Use the element names exactly.'
+      'Keep it compact: notes are a few words, card bodies two sentences at most. Use the element names exactly. Valid JSON only: double quotes, no trailing commas, no comments.'
     ].filter(function (x) { return x !== null; }).join('\n');
     return { system: contextBlock(state, 'iterate'), messages: [{ role: 'user', content: task }], mode: 'review', context: 'iterate' };
   }
 
+  function badShape() { return Object.assign(new Error('The review came back in an unexpected shape. Try again.'), { code: 'bad_shape' }); }
+  /* Close a JSON object that was cut off partway: drop the unfinished value, then close every open string, array
+     and object. Returns null when nothing usable is left. */
+  function repairJSON(t) {
+    var stack = [], inStr = false, esc = false, lastSafe = -1;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+      else if (c === '}' || c === ']') { stack.pop(); lastSafe = i; }
+      else if (c === ',') lastSafe = i - 1;
+    }
+    for (var cut = lastSafe; cut > 0; cut--) {
+      var head = t.slice(0, cut + 1).replace(/,\s*$/, ''), open = [], s2 = false, e2 = false;
+      for (var k = 0; k < head.length; k++) {
+        var ch = head[k];
+        if (s2) { if (e2) e2 = false; else if (ch === '\\') e2 = true; else if (ch === '"') s2 = false; continue; }
+        if (ch === '"') s2 = true; else if (ch === '{') open.push('}'); else if (ch === '[') open.push(']'); else if (ch === '}' || ch === ']') open.pop();
+      }
+      if (s2) continue;
+      try { return JSON.parse(head.replace(/[,:]\s*$/, '') + open.reverse().join('')); } catch (e) { /* step back further */ }
+    }
+    return null;
+  }
   function extractJSON(text) {
     text = String(text || '');
-    var fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+    var fence = text.match(/```(?:json)?\s*([\s\S]*?)(```|$)/);
     if (fence) text = fence[1];
-    var s = text.indexOf('{'), e = text.lastIndexOf('}');
-    if (s < 0 || e <= s) throw new Error('The review came back in an unexpected shape. Try again.');
-    return JSON.parse(text.slice(s, e + 1));
+    var s = text.indexOf('{');
+    if (s < 0) throw badShape();
+    var body = text.slice(s), e = body.lastIndexOf('}');
+    if (e > 0) { try { return JSON.parse(body.slice(0, e + 1)); } catch (err) { /* repair below */ } }
+    var fixed = repairJSON(body);
+    if (!fixed || typeof fixed !== 'object') throw badShape();
+    return fixed;
   }
 
   function reviewRecord(d, a, text) {
     var j;
-    try { j = extractJSON(text); } catch (err) { throw new Error('The review came back in an unexpected shape. Try again.'); }
+    try { j = extractJSON(text); } catch (err) { throw badShape(); }
+    // Keep whatever came through whole; only a review with nothing usable in it is asked for again.
+    if (!j || (!(j.trace || []).length && !(j.cards || []).length && !j.summary)) throw badShape();
     var elementNames = ELEMENTS.map(function (e) { return e.element; });
     var trace = (j.trace || []).slice(0, 12).map(function (t) {
       return { item: clip(t.item, 160), element: elementNames.indexOf(t.element) >= 0 ? t.element : 'Key Activities',
@@ -1851,39 +1927,51 @@ var Hosted = (function(){
   });
   function session(){ return sb.auth.getSession().then(function(r){ return r && r.data ? r.data.session : null; }); }
   function signedOut(){ var e = new Error('Please sign in again.'); e.code = 'signed_out'; return e; }
+  // No answer within these times ends the wait with a clear message and a way to try again, never a silent hang.
+  var WAIT_MS = 30000, IDLE_MS = 90000;
+  function problem(msg, saved, code){ var e = new Error(msg); e.saved = saved; if (code) e.code = code; return e; }
   function call(action, args, onText){
+    var ctrl = window.AbortController ? new AbortController() : null, timer, timedOut = false;
+    var arm = function(ms){ clearTimeout(timer); if (ctrl) timer = setTimeout(function(){ timedOut = true; ctrl.abort(); }, ms); };
+    arm(action === 'coach' ? IDLE_MS : WAIT_MS);
     return session().then(function(ses){
       if (!ses) throw signedOut();
-      return fetch(API_BASE+'/api/'+action, { method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+ses.access_token }, body: JSON.stringify({ args:args }) });
+      return fetch(API_BASE+'/api/'+action, { method:'POST', signal: ctrl ? ctrl.signal : undefined, headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+ses.access_token }, body: JSON.stringify({ args:args }) });
     }).then(function(res){
       if (res.status === 401) throw signedOut();
       var type = res.headers.get('Content-Type') || '';
-      if (res.ok && type.indexOf('ndjson') >= 0) return readStream(res, onText);
+      if (res.ok && type.indexOf('ndjson') >= 0) return readStream(res, onText, function(){ arm(IDLE_MS); }, function(){ return timedOut; });
+      clearTimeout(timer);
       return res.json().catch(function(){ return { error:'The app could not be reached. Check your connection and try again.' }; }).then(function(j){
-        if (j && j.code === 'ai_consent'){ var c = new Error(j.error); c.code = 'ai_consent'; throw c; }
-        if (!res.ok || j.error) throw new Error(j.error || 'Something went wrong. Try again.');
+        if (j && j.code === 'ai_consent') throw problem(j.error, false, 'ai_consent');
+        if (!res.ok || j.error) throw problem(j.error || 'Something went wrong. Try again.', false, j && j.code);
         return j.result;
       });
     }, function(e){
+      clearTimeout(timer);
       if (e && e.code) throw e;
-      throw new Error('The app could not be reached. Check your connection and try again.');
-    });
+      throw problem(timedOut ? 'The app is taking too long to answer. Check your connection and try again.' : 'The app could not be reached. Check your connection and try again.', false, 'network');
+    }).then(function(r){ clearTimeout(timer); return r; }, function(e){ clearTimeout(timer); throw e; });
   }
-  function readStream(res, onText){
-    var reader = res.body.getReader(), decoder = new TextDecoder(), buf = '', result, error;
+  function readStream(res, onText, alive, timedOut){
+    var reader = res.body.getReader(), decoder = new TextDecoder(), buf = '', result, error, saved = false;
     function handle(line){
       if (!line.trim()) return;
       var m; try { m = JSON.parse(line); } catch(e){ return; }
-      if (m.t === 'text' && onText) onText(m.text);
+      if (m.t === 'saved') saved = true;
+      else if (m.t === 'text' && onText) onText(m.text);
       else if (m.t === 'done') result = m.result;
       else if (m.t === 'error') error = m.error;
     }
     function pump(){
       return reader.read().then(function(r){
-        if (r.done){ handle(buf); if (error) throw new Error(error); if (result === undefined) throw new Error('MAIA was interrupted. Try again.'); return result; }
+        if (alive) alive();
+        if (r.done){ handle(buf); if (error) throw problem(error, saved); if (result === undefined) throw problem('MAIA was interrupted. Try again.', saved); return result; }
         buf += decoder.decode(r.value, { stream:true });
         var i; while ((i = buf.indexOf('\n')) >= 0){ handle(buf.slice(0, i)); buf = buf.slice(i+1); }
         return pump();
+      }, function(){
+        throw problem(timedOut && timedOut() ? 'MAIA is taking too long to answer. Try again.' : 'The connection dropped while MAIA was answering. Try again.', saved, 'network');
       });
     }
     return pump();
@@ -2635,8 +2723,12 @@ function paintStream(pending){
   var today = isToday(S.ctx);
   if (today) html = nudgeBubble() + html;
   if (S.busy) html += '<div class="msg coach" id="pending">'+(pending?md(routes(pending).text):'<span class="typing" aria-label="MAIA is writing"><i></i><i></i><i></i></span>')+'</div>';
-  if (S.coachErr) html += '<div class="coach-err"><span>'+esc(S.coachErr)+'</span><button class="btn small" data-act="retry">Try again</button></div>';
-  if (!S.messages.length && !S.busy && !S.coachErr) html = today ? (html || '<p class="today-empty">Tell MAIA what\'s on your mind, or choose a place to begin below.</p>') : '<p class="muted">Opening the conversation…</p>';
+  var waiting = unsentFor(S.ctx);
+  if (waiting && !S.busy) html += '<div class="msg me unsent">'+esc(waiting)+'<div class="unsent-bar"><span>Not sent yet</span><button class="btn small" data-act="resend">Send again</button><button class="btn small ghost" data-act="dropUnsent">Edit</button></div></div>';
+  if (S.openErr) html += '<div class="coach-err"><span>'+esc(S.openErr)+'</span><button class="btn small" data-act="reopenCtx">Try again</button></div>';
+  else if (S.coachErr && !(waiting && !S.busy)) html += '<div class="coach-err"><span>'+esc(S.coachErr)+'</span><button class="btn small" data-act="retry">Try again</button></div>';
+  else if (S.coachErr) html += '<div class="coach-err"><span>'+esc(S.coachErr)+'</span></div>';
+  if (!S.messages.length && !S.busy && !S.coachErr && !S.openErr && !waiting) html = today ? (html || '<p class="today-empty">Tell MAIA what\'s on your mind, or choose a place to begin below.</p>') : '<p class="muted">Opening the conversation…</p>';
   el.innerHTML = html;
   // Today opens at the top, so MAIA's first words are read first; conversations follow their latest turn.
   el.scrollTop = today && !S.messages.length ? 0 : el.scrollHeight;
@@ -2729,13 +2821,26 @@ function openDialog(html, cls){ $('#layer').innerHTML = '<div class="scrim" data
 function closeDialog(){ $('#layer').innerHTML=''; S.edit=null; }
 
 /* ---------- coaching ---------- */
+/* Messages that never reached MAIA (a dropped connection, the hourly limit) stay on this device until sent or removed. */
+function unsentKey(){ return 'lid.unsent.'+(S.userId||'me'); }
+function unsentAll(){ try { return JSON.parse(store.get(unsentKey())||'{}') || {}; } catch(e){ return {}; } }
+function unsentFor(ctx){ return unsentAll()[ctx] || ''; }
+function setUnsent(ctx, text){ var all = unsentAll(); if (text) all[ctx] = text; else delete all[ctx]; store.set(unsentKey(), JSON.stringify(all)); }
 function coachTurn(opts){
   if (S.busy) return;
   S.busy = true; S.coachErr = null; render();
   var ctx = S.ctx;
   api('coach', { context:ctx, mode:opts.mode, message:opts.message }, function(text){ if(S.ctx===ctx && isChat()) paintStream(text); })
-    .then(function(r){ if (r.reply && S.ctx===ctx) S.messages.push(r.reply); })
-    .catch(function(e){ if (S.ctx===ctx) S.coachErr = e.message || String(e); })
+    .then(function(r){ if (opts.message) setUnsent(ctx, ''); if (r.reply && S.ctx===ctx) S.messages.push(r.reply); })
+    .catch(function(e){
+      if (opts.message && e && e.saved === false){
+        // Never reached the server: take the bubble out of the conversation and keep the words to send again.
+        setUnsent(ctx, opts.message);
+        var last = S.messages[S.messages.length-1];
+        if (S.ctx===ctx && last && last.Role==='user' && last.Content===opts.message && !last.MessageID) S.messages.pop();
+      } else if (opts.message) setUnsent(ctx, '');
+      if (S.ctx===ctx) S.coachErr = e.message || String(e);
+    })
     .then(function(){ return ctx.indexOf('explore:')===0 || ctx==='begin' ? api('getState').then(setState).catch(function(){}) : null; })
     .then(function(){ S.busy=false; if(S.ctx===ctx && isChat()){ render(); var m=$('#msg'); if(m && !$('#layer').innerHTML) m.focus({ preventScroll:true }); } });
 }
@@ -2743,6 +2848,7 @@ function coachTurn(opts){
 function openCtx(ctx, view, quiet){
   view = view || 'studio';
   if (S.ctx!==ctx){ S.messages = []; S.unfolded = null; }
+  S.openErr = null;
   S.ctx = ctx; S.coachErr=null; S.view=view; render(); if (view==='studio') window.scrollTo(0,0);
   var pre = ctx.indexOf('explore:')===0 ? api('startArea',{ area:ctx.slice(8) }) : Promise.resolve();
   pre.then(function(){ return api('getState'); }).then(setState)
@@ -2755,8 +2861,12 @@ function openCtx(ctx, view, quiet){
       // MAIA speaks first only when no question of MAIA's is waiting: a new conversation, or one where the
       // last word was the person's or the app's. A question still awaiting an answer is left to wait.
       var last = S.messages[S.messages.length-1];
-      if (!quiet && (!last || last.Role!=='assistant')) coachTurn({ mode:'open' });
-    }).catch(fail);
+      if (!quiet && !unsentFor(ctx) && (!last || last.Role!=='assistant')) coachTurn({ mode:'open' });
+    }).catch(function(e){
+      if (S.ctx!==ctx) return;
+      if (e && (e.code==='signed_out' || e.code==='ai_consent')) return;
+      S.openErr = (e && e.message) || 'This conversation could not be opened.'; if (isChat()) paintStream(); else fail(e);
+    });
   var stage = { alignment:'alignment', checkin:'living', remodel:'remodel', iterate:'living' }[ctx];
   if (stage) api('updateUser',{ patch:{ Stage:stage, CurrentFocus:ctxTitle(ctx) } }).then(setState).catch(function(){});
 }
@@ -2786,7 +2896,18 @@ document.addEventListener('click', function(ev){
   if (act==='guideDone'){ closeDialog(); var gm=$('#msg'); if(gm) gm.focus({ preventScroll:true }); return; }
   if (act==='back'){ if (S.ctx && S.ctx.indexOf('explore:')===0) go('explore'); else if (S.ctx==='iterate') go('iterate'); else go('journey'); return; }
   if (phaseAClick(act, t, ev)) return;
-  if (act==='retry'){ coachTurn({ mode:'open' }); return; }
+  if (act==='retry' || act==='resend'){
+    var waiting = unsentFor(S.ctx);
+    if (waiting){ S.messages.push({ Role:'user', Content:waiting, Timestamp:new Date().toISOString() }); coachTurn({ mode:'chat', message:waiting }); }
+    else coachTurn({ mode:'open' });
+    return;
+  }
+  if (act==='dropUnsent'){
+    var gone = unsentFor(S.ctx); setUnsent(S.ctx, ''); S.coachErr = null; paintStream();
+    var box = $('#msg'); if (box && !box.value) { box.value = gone; autoGrow(box); box.focus(); }
+    return;
+  }
+  if (act==='reopenCtx'){ var rc = S.ctx; S.openErr = null; openCtx(rc, S.view, isToday(rc)); return; }
   if (act==='showEarlier'){
     var stEl = $('#stream'), before = stEl ? stEl.scrollHeight - stEl.scrollTop : 0, was = foldStart(S.ctx, S.messages);
     S.unfolded = S.ctx; paintStream();
@@ -2993,6 +3114,7 @@ function captureDraft(){
     var text = r.draft || s.statement || '';
     openDialog('<span class="eyebrow">Capture · '+esc(name)+'</span><h2>Is this yours?</h2>'+
       (r.notEnough?'<p class="muted">MAIA thinks there isn\'t quite enough yet to draft honestly. Keep talking, or write your own version here.</p>':'<p class="muted">Proposed from your own words. Edit until it sounds like you. Nothing is saved until you choose.</p>')+
+      (r.unfinished ? '<p class="warn-note" role="status">This draft may be unfinished: it seems to stop partway. Read the end before saving, add what\'s missing, or close this and ask MAIA to try again.</p>' : '')+
       '<div class="field"><label for="cap-text">'+esc(name)+'</label><textarea id="cap-text" rows="7">'+esc(text)+'</textarea></div>'+
       (s.statement?'<div class="field"><label for="cap-note">What changed, in one line <span class="hint">Kept with the version history</span></label><input id="cap-note" type="text" maxlength="140"></div>':'')+
       '<div class="row"><button class="btn primary" data-act="saveEl" data-status="Approved">Save as approved</button><button class="btn" data-act="saveEl" data-status="Draft">Save as draft</button><button class="btn ghost" data-act="cancel">Not yet</button></div>');
@@ -3000,6 +3122,8 @@ function captureDraft(){
 }
 function saveElement(status){
   var txt=($('#cap-text').value||'').trim(); if(!txt){ toast('Write something first.'); return; }
+  var w=$('#layer .warn-note');
+  if (w && !w.dataset.ok && /[:;,–—-]\s*$/.test(txt)){ w.dataset.ok='1'; w.textContent='The draft still ends mid-thought ("'+txt.split('\n').pop().slice(-40)+'"). Finish it, or press save again to keep it as it is.'; return; }
   var n=$('#cap-note');
   api('saveElement',{ element:S.ctx.slice(8), statement:txt, status:status, changeNote:n?n.value.trim():'' })
     .then(setState).then(refreshMessages).then(function(){
@@ -3015,6 +3139,7 @@ function closeAreaDialog(){
     var d=r.draft||{belief:'',why:''};
     openDialog('<span class="eyebrow">Close · '+esc(area)+'</span><h2>What do you now choose to believe?</h2>'+
       '<p class="muted">'+(r.notEnough?'Put it in your own words.':'Proposed from what you said. Make it yours.')+' One sentence is enough.</p>'+
+      (r.unfinished ? '<p class="warn-note" role="status">This draft may be unfinished: it seems to stop partway. Read the end before saving, add what\'s missing, or close this and ask MAIA to try again.</p>' : '')+
       '<div class="field"><label for="cb-belief">I choose to believe…</label><textarea id="cb-belief" rows="3">'+esc(d.belief)+'</textarea></div>'+
       '<div class="field"><label for="cb-why">Why I choose it</label><textarea id="cb-why" rows="3">'+esc(d.why)+'</textarea></div>'+
       '<div class="row"><button class="btn primary" data-act="saveBelief">Save my belief</button><button class="btn ghost" data-act="cancel">Not yet</button></div>');
@@ -3026,9 +3151,16 @@ function saveBelief(){
     .then(setState).then(refreshMessages).then(function(){ closeDialog(); if (S.view==='home') setHomeCtx(LID.homeContext(S.state)); else render(); breathe(); toast('Chosen and saved.'+(S.state.chosen.length===1?' Core Beliefs is now open, whenever you\'re ready.':'')); }).catch(fail);
 }
 function endSessionDialog(){
-  openDialog('<span class="eyebrow">End of session</span><h2>One small step before next time</h2><p class="muted">Something specific you can do or reflect on this week.</p>'+
+  var ctx = S.ctx, talked = S.messages.some(function(m){ return m.Role==='user' && !/^\[note\]/.test(String(m.Content||'')); });
+  openDialog('<span class="eyebrow">End of session</span><h2>One small step before next time</h2><p class="muted" id="cm-hint">'+(talked?'Looking for the step you named with MAIA…':'Something specific you can do or reflect on this week.')+'</p>'+
     '<div class="field"><label for="cm-text">My next small step</label><textarea id="cm-text" rows="3"></textarea></div>'+
     '<div class="row"><button class="btn primary" data-act="saveCommit">Save and end</button><button class="btn ghost" data-act="cancel">Keep talking</button></div>');
+  if (!talked) return;
+  api('coach',{ context:ctx, mode:'step' }).then(function(r){
+    var box=$('#cm-text'), hint=$('#cm-hint'); if (!box || S.ctx!==ctx) return;
+    if (r && r.step && !box.value.trim()){ box.value = r.step; if (hint) hint.textContent = 'This is the step from your conversation. Change it if you like.'; }
+    else if (hint) hint.textContent = 'Something specific you can do or reflect on this week.';
+  }).catch(function(){ var hint=$('#cm-hint'); if (hint) hint.textContent = 'Something specific you can do or reflect on this week.'; });
 }
 function saveCommit(){
   var v=($('#cm-text').value||'').trim(); if(!v){ toast('Name one small step, or keep talking.'); return; }

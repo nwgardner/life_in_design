@@ -39,7 +39,7 @@ function api(action, args) {
 function coach_(a) {
   var d = driver_();
   var prepared = withLock_(function () { return LID.coachPrepare(d, a); });
-  var text = callClaude_(prepared.system, prepared.messages, a.mode === 'review' ? 2400 : a.mode === 'draft' ? 700 : 900);
+  var text = callClaude_(prepared.system, prepared.messages, a.mode === 'review' ? 8000 : a.mode === 'draft' ? 1800 : a.mode === 'step' ? 200 : 1400);
   var d2 = driver_();
   return clean_(withLock_(function () { return LID.coachRecord(d2, a, prepared, text); }));
 }
@@ -665,6 +665,12 @@ var LID = (function () {
     L.push('Design v1: ' + bb.score.pct + '% complete' + (bb.score.complete ? ' (v1 is complete; the work now is iteration, awareness, expansion and congruence)' : '') + '. Badges earned: ' + bb.earned + ' of ' + bb.total + '. If a milestone comes up naturally, celebrate it warmly and specifically; never make the work about points.');
     var inp = inputsBlock(state);
     if (inp) L.push(inp);
+    var talk = state.recentTalk || [];
+    if (talk.length) {
+      L.push('## From their recent conversations in other parts of the app (most recent last; they said these things, so treat them as known)');
+      talk.forEach(function (m) { L.push('- ' + m.when + ' · ' + m.where + ' · ' + m.who + ': ' + clip(m.text, m.who === 'Them' ? 320 : 200)); });
+    }
+    L.push('Memory: you see the design record, these recent excerpts and this conversation, not every word ever said. Never tell the person they did not say something, never say you cannot see an earlier session, and never take back something they told you. If something they mention is not here, accept it warmly and ask them to say a little more.');
     L.push('');
     L.push(focusBlock(state, ctx));
     L.push('');
@@ -692,10 +698,22 @@ var LID = (function () {
     var state = getState(d, a);
     var mode = a.mode || 'chat';
     if (mode === 'review') return reviewPrepare(d, a);
+    if (mode === 'step') {
+      var talk = getMessages(d, { userId: a.userId, context: ctx, limit: 16 });
+      var sm = toModelMessages(talk.concat([{ Role: 'user', Content: '[note] The person tapped "End session".' }]));
+      sm[sm.length - 1].content += '\n\nTASK FOR THE APP (not a chat reply): The person is ending this session and will name one small, specific step to take or reflect on before next time. If, in this conversation, they named or agreed to such a step, state it in one short sentence in their own words, starting with a verb, with no preamble or quotes. If no step was named or agreed, reply with exactly: NONE';
+      return { system: contextBlock(state, ctx), messages: sm, mode: 'step', context: ctx };
+    }
     if (ctx === 'iterate' && !progress(state).allDrafted) throw new Error('Iteration begins once all nine elements have a first draft.');
     if (ctx.indexOf('element:') === 0 && !elementDef(ctx.slice(8))) throw new Error('Unknown element: ' + ctx.slice(8));
     if (mode === 'chat') {
       var msg = need(a.message, 'Message');
+      // A message sent again after a dropped connection may already be saved: don't keep it twice.
+      var prior = getMessages(d, { userId: a.userId, context: ctx }).slice(-1)[0];
+      var already = prior && prior.Role === 'user' && prior.Content === msg && Date.now() - new Date(prior.Timestamp).getTime() < 30 * 60 * 1000;
+      if (already) mode = 'open';
+    }
+    if (mode === 'chat') {
       if (ctx.indexOf('explore:') === 0) {
         var st = areaState(state, ctx.slice(8));
         if (st.current) writeLens(d, { userId: a.userId, area: st.area, lensOrder: st.current.order, append: msg });
@@ -715,21 +733,45 @@ var LID = (function () {
       }
       messages[messages.length - 1].content += '\n\n' + task;
     }
+    state.recentTalk = recentTalk(d, a.userId, ctx);
     return { system: contextBlock(state, ctx), messages: messages, mode: mode, context: ctx };
   }
+  /* ---------- memory across conversations: the person's recent words in other threads ---------- */
+  function ctxLabel(ctx) {
+    if (ctx.indexOf('explore:') === 0) return 'Exploring ' + ctx.slice(8);
+    if (ctx.indexOf('element:') === 0) return ctx.slice(8);
+    if (ctx.indexOf('today:') === 0) return 'the Design page';
+    return { begin: 'the Exploration', start: 'choosing a way in', checkin: 'a check-in', alignment: 'the alignment check', remodel: 'a remodel', iterate: 'iteration' }[ctx] || ctx;
+  }
+  function recentTalk(d, userId, ctx) {
+    var rows = mine(d, 'Messages', userId).filter(function (m) { return m.Context !== ctx && !/^\[note\]/.test(String(m.Content || '')); });
+    return rows.slice(-24).map(function (m) { return { who: m.Role === 'assistant' ? 'MAIA' : 'Them', where: ctxLabel(m.Context), when: String(m.Timestamp || '').slice(0, 10), text: m.Content }; });
+  }
 
-  function coachRecord(d, a, prepared, text) {
+  /* A draft looks unfinished when it ran out of room, or ends on a heading or a dangling clause ("Saying no to:"). */
+  function looksUnfinished(text) {
+    var lines = String(text || '').trim().split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    var last = lines[lines.length - 1] || '';
+    return /[:;,–—-]$/.test(last) || /^(and|or|but|to|the|a|of|with|for)$/i.test(last.split(/\s+/).pop() || '');
+  }
+  function coachRecord(d, a, prepared, text, meta) {
     text = String(text || '').trim();
+    meta = meta || {};
     if (prepared.mode === 'review') return reviewRecord(d, a, text);
+    if (prepared.mode === 'step') {
+      var step = text.replace(/^step:\s*/i, '').replace(/^["“]|["”]$/g, '').trim();
+      return { step: /^NONE\b/i.test(step) ? '' : step.slice(0, 300) };
+    }
     if (prepared.mode === 'draft') {
       if (/^NOT_ENOUGH/.test(text)) return { draft: null, notEnough: true };
       if (prepared.context.indexOf('explore:') === 0) {
         var b = (text.match(/Belief:\s*(.+)/i) || [])[1] || text;
         var w = (text.match(/Why:\s*(.+)/i) || [])[1] || '';
-        return { draft: { belief: b.trim(), why: w.trim() } };
+        return { draft: { belief: b.trim(), why: w.trim() }, unfinished: !!meta.cut || !w.trim() && /Why:/i.test(text) };
       }
-      return { draft: text };
+      return { draft: text, unfinished: !!meta.cut || looksUnfinished(text) };
     }
+    if (!text) throw Object.assign(new Error('MAIA could not answer just now. Try again.'), { status: 503 });
     var m = addMessage(d, a.userId, a.sessionId, prepared.context, 'assistant', text);
     if ((prepared.context === 'begin' || prepared.context.indexOf('explore:') === 0) && text) {
       var u = mine(d, 'Users', a.userId)[0];
@@ -976,7 +1018,7 @@ var LID = (function () {
     var task = [
       'TASK FOR THE APP (not a chat reply): run a congruence review of this person\'s Life Design as an objective evaluator. Be provocative, challenging and guiding, and kind. Ground every point in their own words from the design record and inputs above.',
       '',
-      '1. TRACE. For each distinct item in Key Activities, Methods and Resources (up to 12 items, their wording, shortened), say which How and Why elements it serves. status: "traced" (clearly serves Strategy/Principles and through them the Purpose), "weak" (a loose or assumed link) or "untraced" (no visible link to the How or Why).',
+      '1. TRACE. For each distinct item in Key Activities, Methods and Resources (up to 10 items, their wording, shortened), say which How and Why elements it serves. status: "traced" (clearly serves Strategy/Principles and through them the Purpose), "weak" (a loose or assumed link) or "untraced" (no visible link to the How or Why).',
       '2. ORPHANS. Up to 3 parts of the Why or How that nothing above them carries out (a vision part with no strategy, a principle no activity expresses).',
       '3. CARDS. Up to 6 guidance cards, honoring the depth gradient:',
       '   - Why: at most 1, kind "contemplate". A question that provokes contemplation and elevates the Why. Never propose a belief, vision or purpose for them. action.type "journal" with the question as action.text.',
@@ -990,23 +1032,54 @@ var LID = (function () {
       '',
       'Reply with only one JSON object, no prose before or after, in this shape:',
       '{"summary": "...", "trace": [{"item": "...", "element": "Key Activities", "tracesTo": ["Strategy", "Purpose"], "status": "traced", "note": "one short clause"}], "orphans": [{"element": "Vision", "text": "...", "note": "..."}], "cards": [{"layer": "How", "kind": "challenge", "title": "short, specific", "body": "two or three sentences in the coach voice", "tracesTo": "Purpose", "action": {"type": "revise", "element": "Strategy", "text": "...", "kind": ""}, "search": ""}]}',
-      'Keep notes short. Use the element names exactly.'
+      'Keep it compact: notes are a few words, card bodies two sentences at most. Use the element names exactly. Valid JSON only: double quotes, no trailing commas, no comments.'
     ].filter(function (x) { return x !== null; }).join('\n');
     return { system: contextBlock(state, 'iterate'), messages: [{ role: 'user', content: task }], mode: 'review', context: 'iterate' };
   }
 
+  function badShape() { return Object.assign(new Error('The review came back in an unexpected shape. Try again.'), { code: 'bad_shape' }); }
+  /* Close a JSON object that was cut off partway: drop the unfinished value, then close every open string, array
+     and object. Returns null when nothing usable is left. */
+  function repairJSON(t) {
+    var stack = [], inStr = false, esc = false, lastSafe = -1;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+      else if (c === '}' || c === ']') { stack.pop(); lastSafe = i; }
+      else if (c === ',') lastSafe = i - 1;
+    }
+    for (var cut = lastSafe; cut > 0; cut--) {
+      var head = t.slice(0, cut + 1).replace(/,\s*$/, ''), open = [], s2 = false, e2 = false;
+      for (var k = 0; k < head.length; k++) {
+        var ch = head[k];
+        if (s2) { if (e2) e2 = false; else if (ch === '\\') e2 = true; else if (ch === '"') s2 = false; continue; }
+        if (ch === '"') s2 = true; else if (ch === '{') open.push('}'); else if (ch === '[') open.push(']'); else if (ch === '}' || ch === ']') open.pop();
+      }
+      if (s2) continue;
+      try { return JSON.parse(head.replace(/[,:]\s*$/, '') + open.reverse().join('')); } catch (e) { /* step back further */ }
+    }
+    return null;
+  }
   function extractJSON(text) {
     text = String(text || '');
-    var fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+    var fence = text.match(/```(?:json)?\s*([\s\S]*?)(```|$)/);
     if (fence) text = fence[1];
-    var s = text.indexOf('{'), e = text.lastIndexOf('}');
-    if (s < 0 || e <= s) throw new Error('The review came back in an unexpected shape. Try again.');
-    return JSON.parse(text.slice(s, e + 1));
+    var s = text.indexOf('{');
+    if (s < 0) throw badShape();
+    var body = text.slice(s), e = body.lastIndexOf('}');
+    if (e > 0) { try { return JSON.parse(body.slice(0, e + 1)); } catch (err) { /* repair below */ } }
+    var fixed = repairJSON(body);
+    if (!fixed || typeof fixed !== 'object') throw badShape();
+    return fixed;
   }
 
   function reviewRecord(d, a, text) {
     var j;
-    try { j = extractJSON(text); } catch (err) { throw new Error('The review came back in an unexpected shape. Try again.'); }
+    try { j = extractJSON(text); } catch (err) { throw badShape(); }
+    // Keep whatever came through whole; only a review with nothing usable in it is asked for again.
+    if (!j || (!(j.trace || []).length && !(j.cards || []).length && !j.summary)) throw badShape();
     var elementNames = ELEMENTS.map(function (e) { return e.element; });
     var trace = (j.trace || []).slice(0, 12).map(function (t) {
       return { item: clip(t.item, 160), element: elementNames.indexOf(t.element) >= 0 ? t.element : 'Key Activities',

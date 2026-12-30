@@ -117,7 +117,7 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   await must('saveAssessment', { test: 'clifton', values: { top: ['Learner', 'Strategic', 'Ideation', 'Relator', 'Achiever'] } });
   await must('addJournal', { entry: 'Tuesdays feel stolen.' });
   const rv = (await call('coach', { context: 'iterate', mode: 'review' }, A)).result;
-  ok(rv.review && rv.review.Total === '2' && cl.seen[cl.seen.length - 1].body.max_tokens === 2400, 'a congruence review runs and is stored');
+  ok(rv.review && rv.review.Total === '2' && cl.seen[cl.seen.length - 1].body.max_tokens === 8000, 'a congruence review runs and is stored');
   st = await must('getState');
   const how = st.recs.find((x) => x.Layer === 'How');
   const resp = await must('respondRec', { recId: how.RecID, status: 'Accepted', actionText: 'Email in one window after lunch' });
@@ -150,11 +150,58 @@ const listen = (handler) => new Promise((r) => { const s = http.createServer(han
   const rowsA = await db.query(`select count(*)::int n from public.journal_entries where user_id = $1`, [A]);
   ok(rowsA.rows[0].n === 1, "Nate's journal is untouched by the other account");
 
+  // P0 reliability: replies that run out of room, broken streams, unreadable reviews, drafts, the small step, memory
+  cl.script.push({ text: "I'm going to hold", stop: 'max_tokens' }, { text: ' this with you gently. What stands out most?' });
+  let t = await call('coach', { context: 'element:Strategy', mode: 'chat', message: 'Where should my evenings go?' }, A);
+  ok(t.result && t.result.reply.Content === "I'm going to hold this with you gently. What stands out most?", 'a reply that runs out of room is continued, not cut off');
+  ok(/was cut off because it ran out of room/.test(cl.seen[cl.seen.length - 1].body.messages.slice(-1)[0].content), 'MAIA is asked to carry on from exactly where it stopped');
+  cl.script.push({ text: 'Half a thou', cut: true });
+  t = await call('coach', { context: 'element:Strategy', mode: 'chat', message: 'And my mornings?' }, A);
+  let strat = await must('getMessages', { context: 'element:Strategy' });
+  ok(t.error && /cut off/.test(t.error) && !strat.some((m) => /Half a thou/.test(m.Content)), 'a reply broken off partway is never saved as if it were whole');
+  ok(strat.slice(-1)[0].Content === 'And my mornings?', 'the person\'s message is kept, so trying again answers it');
+  t = await call('coach', { context: 'element:Strategy', mode: 'chat', message: 'And my mornings?' }, A);
+  strat = await must('getMessages', { context: 'element:Strategy' });
+  ok(t.result && strat.filter((m) => m.Content === 'And my mornings?').length === 1 && strat.slice(-1)[0].Role === 'assistant', 'sending it again after a dropped connection answers it without saving it twice');
+  cl.script.push({ text: '- Mornings: writing before work\n- Saying no to:' });
+  t = await call('coach', { context: 'element:Key Activities', mode: 'draft' }, A);
+  ok(t.result.draft && t.result.unfinished === true, 'a draft that stops mid-section is flagged as unfinished');
+  cl.script.push({ text: 'Draft line one,', stop: 'max_tokens' }, { text: ' and line two.' });
+  t = await call('coach', { context: 'element:Key Activities', mode: 'draft' }, A);
+  ok(t.result.draft === 'Draft line one, and line two.' && !t.result.unfinished, 'a draft that ran out of room is completed before it is shown');
+  await must('coach', { context: 'element:Methods', mode: 'chat', message: 'Maybe I will walk after dinner this week.' });
+  t = await call('coach', { context: 'element:Methods', mode: 'step' }, A);
+  ok(/walk after dinner/.test(t.result.step), 'ending a session finds the small step agreed in the conversation');
+  t = await call('coach', { context: 'element:Purpose', mode: 'step' }, A);
+  ok(t.result.step === '', 'and offers none when no step was named');
+  await must('coach', { context: 'element:Vision', mode: 'open' }, A);
+  const vsys = cl.seen[cl.seen.length - 1].body.system[1].text;
+  ok(/From their recent conversations/.test(vsys) && /walk after dinner/.test(vsys) && /Never tell the person they did not say something/.test(vsys), 'MAIA sees the person\'s recent words from other conversations, and never denies what they said');
+  // reviews
+  cl.script.push({ text: '```json\n{"summary":"Mostly congruent.","trace":[{"item":"Morning writing","element":"Key Activities","tracesTo":["Strategy"],"status":"traced","note":"core"},{"item":"Email tri' });
+  t = await call('coach', { context: 'iterate', mode: 'review' }, A);
+  ok(t.result && t.result.review && t.result.review.Total === '1' && /Mostly congruent/.test(t.result.review.Summary), 'a review answer that breaks off partway keeps everything that came through whole');
+  const before = cl.seen.length;
+  cl.script.push({ text: 'Here is my review in prose, without any JSON at all.' });
+  t = await call('coach', { context: 'iterate', mode: 'review' }, A);
+  ok(t.result && t.result.review && cl.seen.length === before + 2, 'an unreadable review is asked for once more, and the second answer is used');
+  cl.script.push({ text: 'Prose again.' }, { text: 'And again.' });
+  t = await call('coach', { context: 'iterate', mode: 'review' }, A);
+  ok(t.error && /unexpected shape/.test(t.error), 'two unreadable answers in a row give a clear message');
+  // a call that never answers
+  const slow = createApp({ config, supabase: createSupabase({ url: config.supabaseUrl, anonKey: 'anon-key' }), ask: createClaude({ apiKey: 'test-key', model: 'm', baseUrl: base(clSrv), idleMs: 400 }) });
+  const slowSrv = await listen(slow);
+  cl.script.push({ hang: true });
+  const sr = await fetch(base(slowSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + A }, body: JSON.stringify({ args: { context: 'element:Vision', mode: 'open' } }) });
+  const slines = (await sr.text()).trim().split('\n').map((l) => JSON.parse(l));
+  ok(slines[0].t === 'saved' && slines.some((l) => l.t === 'error' && /took too long/.test(l.error)), 'when Claude never answers, the wait ends with a clear message instead of hanging');
+  slowSrv.close();
+
   // guards
   ok(/Unknown action/.test((await call('dropTables', {}, A)).error), 'only the app’s own actions can be called');
   let limited = null;
   for (let i = 0; i < 40 && !limited; i++) { const x = await call('coach', { context: 'explore:Money', mode: 'open' }, A); if (x.status === 429) limited = x; }
-  ok(limited && /hourly limit/.test(limited.error), 'coaching calls are capped per person per hour');
+  ok(limited && /hourly limit/.test(limited.error) && /what you wrote is kept/.test(limited.error), 'coaching calls are capped per person per hour, and the message says the words are kept');
   const badKey = createApp({ config, supabase: createSupabase({ url: config.supabaseUrl, anonKey: 'anon-key' }), ask: createClaude({ apiKey: 'wrong', model: 'm', baseUrl: base(clSrv) }) });
   const badSrv = await listen(badKey);
   const br = await fetch(base(badSrv) + '/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-' + B }, body: JSON.stringify({ args: { context: 'explore:Career', mode: 'open' } }) });
