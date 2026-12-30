@@ -92,7 +92,8 @@
   },
   {
    "order": 4,
-   "area": "The Nature of Themselves",
+   "area": "The Nature of Self",
+   "was": "The Nature of Themselves",
    "weight": ""
   },
   {
@@ -266,7 +267,8 @@
    "ParkedAt",
    "Status",
    "ResolvedAt",
-   "ResolutionNote"
+   "ResolutionNote",
+   "Deadline"
   ],
   "Commitments": [
    "CommitmentID",
@@ -383,6 +385,31 @@
    "Learned",
    "CreatedAt",
    "UpdatedAt"
+  ],
+  "Decisions": [
+   "DecisionID",
+   "UserID",
+   "ProblemID",
+   "Title",
+   "Options",
+   "Deadline",
+   "Card",
+   "CardAt",
+   "Status",
+   "Choice",
+   "Reflection",
+   "CreatedAt",
+   "UpdatedAt"
+  ],
+  "Insights": [
+   "InsightID",
+   "UserID",
+   "Area",
+   "Kind",
+   "Text",
+   "Source",
+   "Status",
+   "CreatedAt"
   ]
  },
  "tests": [

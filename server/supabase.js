@@ -35,6 +35,14 @@ function createSupabase({ url, anonKey, fetchImpl = fetch }) {
       return res.json();
     },
 
+    // Merge changed settings into the saved copy in one locked step (see merge_my_prefs in the schema).
+    async mergePrefs(token, patch) {
+      const res = await fetchImpl(base + '/rest/v1/rpc/merge_my_prefs', {
+        method: 'POST', headers: headers(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ patch })
+      });
+      if (!res.ok) throw await failure(res, 'Saving your settings');
+    },
+
     // Insert-or-update rows for one table, keyed on its primary key. With cols, only those columns
     // (plus the keys and owner) are sent, so other columns keep whatever another request saved.
     async upsert(token, sheet, rows, cols) {

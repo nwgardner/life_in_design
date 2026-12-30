@@ -73,9 +73,9 @@ For your own domain and the iPhone app, see [app-store.md](app-store.md).
 | "This app isn't connected to its database yet" | `SUPABASE_URL` or `SUPABASE_ANON_KEY` missing in Render |
 | "isn't taking new sign-ups just now" | `signup_settings.invite_only` is on and the email isn't in `public.invites` |
 | The email has a link but no code | Add `{{ .Token }}` to the Magic Link and Confirm signup templates |
-| "MAIA needs your permission…" | The person hasn't allowed AI replies yet (or withdrew it): the app shows the permission screen |
+| "Maia needs your permission…" | The person hasn't allowed AI replies yet (or withdrew it): the app shows the permission screen |
 | "Sign-in emails can't be sent to this address yet" | Supabase's built-in email: add a custom SMTP sender |
 | "Too many sign-in emails just now" | The built-in sender's 2-per-hour limit |
 | The link opens the app but you're still signed out | The Render address isn't in Supabase's Redirect URLs |
-| "MAIA could not sign in to Claude" | `ANTHROPIC_API_KEY` is wrong or missing |
+| "Maia could not sign in to Claude" | `ANTHROPIC_API_KEY` is wrong or missing |
 | "Loading your design failed (404)" | The first migration hasn't run: check **Project Settings → Integrations → GitHub** in Supabase |

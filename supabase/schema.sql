@@ -165,6 +165,7 @@ create table if not exists public.parked_problems (
   status text not null default '',
   resolved_at text not null default '',
   resolution_note text not null default '',
+  deadline text not null default '',
   seq bigint generated always as identity,
   inserted_at timestamptz not null default now(),
   primary key (problem_id)
@@ -174,6 +175,7 @@ alter table public.parked_problems add column if not exists parked_at text not n
 alter table public.parked_problems add column if not exists status text not null default '';
 alter table public.parked_problems add column if not exists resolved_at text not null default '';
 alter table public.parked_problems add column if not exists resolution_note text not null default '';
+alter table public.parked_problems add column if not exists deadline text not null default '';
 create index if not exists parked_problems_user_seq on public.parked_problems (user_id, seq);
 alter table public.parked_problems enable row level security;
 drop policy if exists own_rows on public.parked_problems;
@@ -495,6 +497,72 @@ create policy own_rows on public.life_experiences for all to authenticated
 revoke all on public.life_experiences from anon, authenticated;
 grant select, insert, update on public.life_experiences to authenticated;
 
+-- Decisions
+create table if not exists public.decisions (
+  decision_id uuid not null,
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  problem_id text not null default '',
+  title text not null default '',
+  options text not null default '',
+  deadline text not null default '',
+  card text not null default '',
+  card_at text not null default '',
+  status text not null default '',
+  choice text not null default '',
+  reflection text not null default '',
+  created_at text not null default '',
+  updated_at text not null default '',
+  seq bigint generated always as identity,
+  inserted_at timestamptz not null default now(),
+  primary key (decision_id)
+);
+alter table public.decisions add column if not exists problem_id text not null default '';
+alter table public.decisions add column if not exists title text not null default '';
+alter table public.decisions add column if not exists options text not null default '';
+alter table public.decisions add column if not exists deadline text not null default '';
+alter table public.decisions add column if not exists card text not null default '';
+alter table public.decisions add column if not exists card_at text not null default '';
+alter table public.decisions add column if not exists status text not null default '';
+alter table public.decisions add column if not exists choice text not null default '';
+alter table public.decisions add column if not exists reflection text not null default '';
+alter table public.decisions add column if not exists created_at text not null default '';
+alter table public.decisions add column if not exists updated_at text not null default '';
+create index if not exists decisions_user_seq on public.decisions (user_id, seq);
+alter table public.decisions enable row level security;
+drop policy if exists own_rows on public.decisions;
+create policy own_rows on public.decisions for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.decisions from anon, authenticated;
+grant select, insert, update on public.decisions to authenticated;
+
+-- Insights
+create table if not exists public.insights (
+  insight_id uuid not null,
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  area text not null default '',
+  kind text not null default '',
+  text text not null default '',
+  source text not null default '',
+  status text not null default '',
+  created_at text not null default '',
+  seq bigint generated always as identity,
+  inserted_at timestamptz not null default now(),
+  primary key (insight_id)
+);
+alter table public.insights add column if not exists area text not null default '';
+alter table public.insights add column if not exists kind text not null default '';
+alter table public.insights add column if not exists text text not null default '';
+alter table public.insights add column if not exists source text not null default '';
+alter table public.insights add column if not exists status text not null default '';
+alter table public.insights add column if not exists created_at text not null default '';
+create index if not exists insights_user_seq on public.insights (user_id, seq);
+alter table public.insights enable row level security;
+drop policy if exists own_rows on public.insights;
+create policy own_rows on public.insights for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on public.insights from anon, authenticated;
+grant select, insert, update on public.insights to authenticated;
+
 -- Sign-up is open to anyone. To close it again (say, while you sort out costs), run:
 --   update public.signup_settings set invite_only = true;
 -- Then only emails in public.invites can create an account; people who already have one can always sign in.
@@ -548,11 +616,36 @@ language sql stable security invoker set search_path = '' as $$
     'recommendations', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.recommendations t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'reviews', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.reviews t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'goals', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.goals t where t.user_id = (select auth.uid())), '[]'::jsonb),
-    'life_experiences', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.life_experiences t where t.user_id = (select auth.uid())), '[]'::jsonb)
+    'life_experiences', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.life_experiences t where t.user_id = (select auth.uid())), '[]'::jsonb),
+    'decisions', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.decisions t where t.user_id = (select auth.uid())), '[]'::jsonb),
+    'insights', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.insights t where t.user_id = (select auth.uid())), '[]'::jsonb)
   );
 $$;
 revoke all on function public.my_snapshot(text) from public, anon;
 grant execute on function public.my_snapshot(text) to authenticated;
+
+-- Settings live in one JSON value. Two requests that change different settings at the same moment must not undo each
+-- other, so the server sends only what changed and this merges it into the saved copy in one locked step: lists gain
+-- the new items, groups of settings gain the changed keys, and anything else is replaced.
+create or replace function public.merge_my_prefs(patch jsonb) returns void
+language plpgsql security invoker set search_path = '' as $$
+declare cur jsonb; k text; v jsonb;
+begin
+  select coalesce(nullif(p.prefs, '')::jsonb, '{}'::jsonb) into cur from public.profiles p where p.user_id = (select auth.uid()) for update;
+  if not found then return; end if;
+  for k, v in select * from jsonb_each(patch) loop
+    if jsonb_typeof(v) = 'array' and jsonb_typeof(cur -> k) = 'array' then
+      cur := jsonb_set(cur, array[k], (cur -> k) || coalesce((select jsonb_agg(e) from jsonb_array_elements(v) e where not ((cur -> k) @> jsonb_build_array(e))), '[]'::jsonb));
+    elsif jsonb_typeof(v) = 'object' and jsonb_typeof(cur -> k) = 'object' then
+      cur := jsonb_set(cur, array[k], (cur -> k) || v);
+    else
+      cur := jsonb_set(cur, array[k], v);
+    end if;
+  end loop;
+  update public.profiles p set prefs = cur::text where p.user_id = (select auth.uid());
+end $$;
+revoke all on function public.merge_my_prefs(jsonb) from public, anon;
+grant execute on function public.merge_my_prefs(jsonb) to authenticated;
 
 -- Deleting your account from inside the app (App Store rule 5.1.1(v)). Removes the sign-in itself;
 -- every table's user_id references auth.users on delete cascade, so the whole design goes with it.

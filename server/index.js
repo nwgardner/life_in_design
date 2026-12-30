@@ -14,6 +14,9 @@ const config = {
   supabaseAnonKey: env.SUPABASE_ANON_KEY || '',
   coachPerHour: Number(env.COACH_CALLS_PER_HOUR) || 60,
   coachPerDay: Number(env.COACH_CALLS_PER_DAY) || 200,
+  // The sign-in code's length and lifetime, as set in Supabase → Authentication → Email (shown on the code screen).
+  otpLength: Number(env.OTP_LENGTH) || 8,
+  otpMinutes: Number(env.OTP_MINUTES) || 60,
   supportEmail: /^[^@\s<>"]+@[^@\s<>"]+$/.test(env.SUPPORT_EMAIL || '') ? env.SUPPORT_EMAIL : ''
 };
 const app = createApp({

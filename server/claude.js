@@ -5,12 +5,12 @@
 
 function createClaude({ apiKey, model, baseUrl = 'https://api.anthropic.com', fetchImpl = fetch, idleMs = 60000 }) {
   return async function ask({ guide, context, messages, maxTokens, onText }) {
-    if (!apiKey) throw Object.assign(new Error('MAIA is not connected yet: add ANTHROPIC_API_KEY in Render → Environment.'), { status: 503 });
+    if (!apiKey) throw Object.assign(new Error('Maia is not connected yet: add ANTHROPIC_API_KEY in Render → Environment.'), { status: 503 });
     // Nothing from Claude for idleMs (before the reply starts, or between pieces of it) ends the call with a clear error.
     const ctrl = new AbortController();
     let idle;
     const touch = () => { clearTimeout(idle); idle = setTimeout(() => ctrl.abort(), idleMs); };
-    const stalled = () => Object.assign(new Error('MAIA took too long to answer. Try again.'), { status: 504, partial: text });
+    const stalled = () => Object.assign(new Error('Maia took too long to answer. Try again.'), { status: 504, partial: text });
     let text = '';
     touch();
     try {
@@ -33,14 +33,14 @@ function createClaude({ apiKey, model, baseUrl = 'https://api.anthropic.com', fe
         });
       } catch (e) {
         if (ctrl.signal.aborted) throw stalled();
-        throw Object.assign(new Error('MAIA could not be reached just now. Try again.'), { status: 503 });
+        throw Object.assign(new Error('Maia could not be reached just now. Try again.'), { status: 503 });
       }
       if (!res.ok) {
         let detail = '';
         try { const j = await res.json(); detail = (j.error && j.error.message) || ''; } catch (e) { /* not JSON */ }
-        if (res.status === 429 || res.status === 529) throw Object.assign(new Error('MAIA is busy right now. Try again in a minute.'), { status: 503 });
-        if (res.status === 401) throw Object.assign(new Error('MAIA could not sign in to Claude: check ANTHROPIC_API_KEY in Render → Environment.'), { status: 503 });
-        throw Object.assign(new Error('MAIA could not answer' + (detail ? ': ' + detail : '.')), { status: 502 });
+        if (res.status === 429 || res.status === 529) throw Object.assign(new Error('Maia is busy right now. Try again in a minute.'), { status: 503 });
+        if (res.status === 401) throw Object.assign(new Error('Maia could not sign in to Claude: check ANTHROPIC_API_KEY in Render → Environment.'), { status: 503 });
+        throw Object.assign(new Error('Maia could not answer' + (detail ? ': ' + detail : '.')), { status: 502 });
       }
 
       let buf = '';
@@ -61,7 +61,7 @@ function createClaude({ apiKey, model, baseUrl = 'https://api.anthropic.com', fe
           finished = true;
         } else if (ev.type === 'error') {
           const overloaded = ev.error && /overloaded/i.test(ev.error.type || '');
-          throw Object.assign(new Error(overloaded ? 'MAIA is busy right now. Try again in a minute.' : 'MAIA stopped partway. Try again.'), { status: 503, partial: text });
+          throw Object.assign(new Error(overloaded ? 'Maia is busy right now. Try again in a minute.' : 'Maia stopped partway. Try again.'), { status: 503, partial: text });
         }
       };
       try {
@@ -74,10 +74,10 @@ function createClaude({ apiKey, model, baseUrl = 'https://api.anthropic.com', fe
       } catch (e) {
         if (e.status) throw e;
         if (ctrl.signal.aborted) throw stalled();
-        throw Object.assign(new Error('MAIA was cut off partway. Try again.'), { status: 503, partial: text });
+        throw Object.assign(new Error('Maia was cut off partway. Try again.'), { status: 503, partial: text });
       }
       if (buf.trim()) handle(buf);
-      if (!finished) throw Object.assign(new Error('MAIA was cut off partway. Try again.'), { status: 503, partial: text });
+      if (!finished) throw Object.assign(new Error('Maia was cut off partway. Try again.'), { status: 503, partial: text });
       return { text: text.trim(), raw: text, stop: stop || 'end_turn' };
     } finally {
       clearTimeout(idle);

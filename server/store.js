@@ -8,8 +8,11 @@ const { TABLES, fromDb, pkOf } = require('./schema');
 function createStore(snapshot) {
   const data = {};
   const dirty = {};
+  // Each row's values as loaded, so a change can be told apart from what was already saved.
+  const loaded = new Map();
   for (const sheet of Object.keys(TABLES)) {
     data[sheet] = (snapshot[TABLES[sheet].table] || []).map((r) => fromDb(sheet, r));
+    for (const row of data[sheet]) loaded.set(row, Object.assign({}, row));
     dirty[sheet] = new Map();
   }
   const s = (v) => (v === null || v === undefined ? '' : String(v));
@@ -46,6 +49,9 @@ function createStore(snapshot) {
       }
       return n;
     },
+    // A row's values as they were when loaded (or last saved).
+    original(sheet, row) { const o = loaded.get(row); return o ? (sheet === 'Users' ? o.Prefs : o) : ''; },
+    remember(sheet, row) { loaded.set(row, Object.assign({}, row)); },
     // Changes since the last call, grouped by table as [{ row, cols }]; clears the record.
     takeChanges() {
       const out = {};

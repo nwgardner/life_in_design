@@ -58,17 +58,17 @@ People who already have an account can always sign in.
 
 **An email sender on your domain.** Supabase's built-in sender only reaches members of your Supabase team, so open sign-up needs a real one. With a domain, the most reliable choice is a sender like **Resend** or **Postmark**: verify `maia.am` there (it gives you a few DNS records to add in GoDaddy), then enter its SMTP details under **Authentication** → **Emails** → **SMTP Settings**, with a sender like `hello@maia.am`. Then check **Authentication** → **Rate Limits** and raise the emails-per-hour limit to suit the traffic you expect.
 
-**Keeping costs in hand.** Each person can have 60 coaching replies an hour and 200 a day (`COACH_CALLS_PER_HOUR`, `COACH_CALLS_PER_DAY` in Render). Set a monthly spend limit on the Anthropic workspace that holds the app's key. Move Render to a paid instance, so the app never sleeps: a reviewer who waits a minute for a cold start will reject it.
+**Keeping costs in hand.** Each person can have 60 coaching replies an hour and 200 a day (`COACH_CALLS_PER_HOUR`, `COACH_CALLS_PER_DAY` in Render). Maia's opening lines, when a conversation starts or resumes, don't count against these; they have a roomier cap of their own. The code screen shows the sign-in code's length and lifetime from `OTP_LENGTH` (default 8) and `OTP_MINUTES` (default 60): keep them matching Supabase → Authentication → Email. Set a monthly spend limit on the Anthropic workspace that holds the app's key. Move Render to a paid instance, so the app never sleeps: a reviewer who waits a minute for a cold start will reject it.
 
 **What every account now has:**
 
-- A permission screen before the first conversation with MAIA, saying what goes to Anthropic and asking to allow it (Apple's rule 5.1.2(i)). Existing testers see it once on their next visit. It can be withdrawn under **You**.
+- A permission screen before the first conversation with Maia, saying what goes to Anthropic and asking to allow it (Apple's rule 5.1.2(i)). Existing testers see it once on their next visit. It can be withdrawn under **You**.
 - **Delete my account** under **You** (Apple's rule 5.1.1(v)). It removes the sign-in and the whole design.
 - Links to the privacy policy, terms and support.
 
 ## 3. Build the iPhone app in Xcode
 
-The app is the same interface as the website, bundled inside a native iPhone app with [Capacitor](https://capacitorjs.com). It talks to your server for MAIA and your data. In the app it adds a daily reminder on the device, light haptics, an app icon and a launch screen.
+The app is the same interface as the website, bundled inside a native iPhone app with [Capacitor](https://capacitorjs.com). It talks to your server for Maia and your data. In the app it adds a daily reminder on the device, light haptics, an app icon and a launch screen.
 
 **Once, on your Mac:**
 
@@ -93,7 +93,7 @@ This builds the interface into `dist/app` (reading the public Supabase settings 
 
 **Send it to App Store Connect:**
 
-1. At [App Store Connect](https://appstoreconnect.apple.com) → **Apps** → **+** → **New App**: iOS, name "Life in Design" (or a variation if it's taken, such as "Life in Design: MAIA"), primary language, the bundle ID above, and a SKU such as `lifeindesign1`.
+1. At [App Store Connect](https://appstoreconnect.apple.com) → **Apps** → **+** → **New App**: iOS, name "Life in Design" (or a variation if it's taken, such as "Life in Design: Maia"), primary language, the bundle ID above, and a SKU such as `lifeindesign1`.
 2. In Xcode, set the destination to **Any iOS Device (arm64)**, then **Product** → **Archive**. When the Organizer opens: **Distribute App** → **App Store Connect** → **Upload**.
 3. After processing (10–30 minutes) the build appears under **TestFlight**. Add yourself as an internal tester and install it with the TestFlight app. External testers (your alpha group) need a short beta review first.
 4. For each new build, raise **Build** (and **Version** for a release) on the App target's **General** tab.
@@ -108,13 +108,13 @@ This builds the interface into `dist/app` (reading the public Supabase settings 
 | Age rating | Answer the questionnaire honestly; the app is for adults, so aim for 18+ |
 | App Privacy | Data collected, all **linked to the user**, used for **App Functionality**, **not** used for tracking: *Contact Info → Email Address*; *User Content → Other User Content* (the design and conversations). No tracking, no ads, no analytics. |
 | Screenshots | 6.9" iPhone (from the iPhone 17 Pro Max simulator: ⌘S saves one). The project also runs on iPad, so 13" iPad screenshots are needed too; to skip them, set **Supported Destinations** to iPhone only before uploading. |
-| Description | Lead with what it is: a coaching practice built on the Life in Design Framework, with MAIA as your AI coach. Say it is coaching, not therapy. |
+| Description | Lead with what it is: a coaching practice built on the Life in Design Framework, with Maia as your AI coach. Say it is coaching, not therapy. |
 
 **App Review notes and a demo account.** Reviewers can't receive your sign-in emails, so give them a password account:
 
 1. Supabase → **Authentication** → **Users** → **Add user** → **Create new user**: an email such as `review@maia.am`, a strong password, and **Auto Confirm User** ticked.
 2. In App Store Connect, under **App Review Information**, tick **Sign-in required** and enter that email and password. On the sign-in screen, the reviewer taps **Have a password?**.
-3. Notes for the reviewer, for example: "Life in Design is a personal coaching app. MAIA, the coach, writes replies with Anthropic's Claude; the app asks permission before sending anything to it (5.1.2(i)). Accounts can be deleted under You → Delete my account. Daily reminders are under You. MAIA is a coach, not a therapist, and points people in crisis to 988."
+3. Notes for the reviewer, for example: "Life in Design is a personal coaching app. Maia, the coach, writes replies with Anthropic's Claude; the app asks permission before sending anything to it (5.1.2(i)). Accounts can be deleted under You → Delete my account. Daily reminders are under You. Maia is a coach, not a therapist, and points people in crisis to 988."
 
 Then **Add for Review** → **Submit**. Apple usually answers within a few days. A first rejection with notes is common; most are fixed with a change to the listing or a small update.
 

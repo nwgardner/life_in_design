@@ -24,6 +24,8 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
   // Small guards for an alpha: cache sign-in checks briefly, and cap coaching calls per person per hour.
   const userCache = new Map();
   const coachCalls = new Map();
+  // Maia's opening lines (when a conversation starts or resumes) don't count against the limits; they have a roomy cap of their own.
+  const openCalls = new Map();
   const perHour = config.coachPerHour || 60;
   const perDay = config.coachPerDay || 200;
   const requireConsent = config.requireAiConsent !== false;
@@ -45,22 +47,31 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
   }
 
   // Returns '' when the call may go ahead, or which limit it hit.
-  function allowCoach(userId) {
-    const t = now();
-    const list = (coachCalls.get(userId) || []).filter((x) => t - x < 24 * 3600 * 1000);
-    coachCalls.set(userId, list);
-    if (list.filter((x) => t - x < 3600 * 1000).length >= perHour) return 'hour';
-    if (list.length >= perDay) return 'day';
+  function allowCoach(userId, kind) {
+    const t = now(), calls = kind === 'open' ? openCalls : coachCalls;
+    const list = (calls.get(userId) || []).filter((x) => t - x < 24 * 3600 * 1000);
+    calls.set(userId, list);
+    if (list.filter((x) => t - x < 3600 * 1000).length >= (kind === 'open' ? perHour * 2 : perHour)) return 'hour';
+    if (list.length >= (kind === 'open' ? perDay * 2 : perDay)) return 'day';
     list.push(t);
     return '';
   }
   // A call that failed doesn't count against the person's limits: they shouldn't pay for our errors.
-  function refundCoach(userId) {
-    const list = coachCalls.get(userId);
+  function refundCoach(userId, kind) {
+    const list = (kind === 'open' ? openCalls : coachCalls).get(userId);
     if (list && list.length) list.pop();
   }
+  // Where the person stands against the hourly limit: replies left, and when the oldest one in the hour frees up.
+  function usage(userId) {
+    const t = now();
+    const hour = (coachCalls.get(userId) || []).filter((x) => t - x < 3600 * 1000);
+    const day = (coachCalls.get(userId) || []).filter((x) => t - x < 24 * 3600 * 1000);
+    const left = Math.max(0, Math.min(perHour - hour.length, perDay - day.length));
+    const resetAt = hour.length ? new Date(Math.min.apply(null, hour) + 3600 * 1000).toISOString() : '';
+    return { left, perHour, resetAt };
+  }
   // How long each kind of turn may be. A reply that reaches the limit is continued (up to twice) rather than cut off.
-  const BUDGET = { chat: 1400, open: 1400, draft: 1800, review: 8000, step: 200 };
+  const BUDGET = { chat: 1400, open: 1400, draft: 1800, review: 8000, step: 200, card: 3000 };
   // Ask Claude, continuing a reply that ran out of room. Resolves to { text, cut } where cut means it still didn't finish.
   async function askWhole(prepared, mode, onWhole) {
     let messages = prepared.messages, text = '', cut = false;
@@ -86,8 +97,34 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
     try { return fn(); } catch (e) { if (!e.status) e.status = 400; throw e; }
   }
 
+  // Settings live in one JSON value. Two requests that change different settings at once must not undo each other,
+  // so only what this request changed is sent, and the database merges it into the latest saved copy.
+  function prefsPatch(before, after) {
+    const a = LID.parseJSON(before, {}) || {}, b = LID.parseJSON(after, {}) || {}, out = {};
+    for (const k of Object.keys(b)) {
+      if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
+      const was = a[k], v = b[k];
+      if (Array.isArray(v) && Array.isArray(was)) out[k] = v.filter((x) => !was.some((y) => JSON.stringify(y) === JSON.stringify(x)));
+      else if (v && typeof v === 'object' && !Array.isArray(v) && was && typeof was === 'object' && !Array.isArray(was)) {
+        out[k] = {};
+        for (const sk of Object.keys(v)) if (JSON.stringify(was[sk]) !== JSON.stringify(v[sk])) out[k][sk] = v[sk];
+      } else out[k] = v;
+    }
+    return out;
+  }
   async function flush(token, store) {
     const changes = store.takeChanges();
+    if (changes.Users && supabase.mergePrefs) {
+      for (const ch of changes.Users) {
+        if (!ch.cols || !ch.cols.has('Prefs')) continue;
+        const patch = prefsPatch(store.original('Users', ch.row), ch.row.Prefs);
+        if (Object.keys(patch).length) await supabase.mergePrefs(token, patch);
+        store.remember('Users', ch.row);
+        ch.cols.delete('Prefs');
+      }
+      changes.Users = changes.Users.filter((ch) => !ch.cols || ch.cols.size);
+      if (!changes.Users.length) delete changes.Users;
+    }
     for (const sheet of Object.keys(changes)) {
       // One save per shape: new rows whole, changed rows with just the columns that changed.
       const groups = new Map();
@@ -170,31 +207,37 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
       args.email = auth.user.email;
     }
 
+    // A brand-new account has no design yet: say so plainly rather than as an error.
+    if (action === 'getState' && !store.rows('Users').length) return send(res, 200, { result: { noDesign: true } });
+
     if (action !== 'coach') {
       const result = run(() => LID.ACTIONS[action](store, args));
       await flush(auth.token, store);
       return send(res, 200, { result: JSON.parse(JSON.stringify(result === undefined ? null : result)) });
     }
 
-    // MAIA's replies are written by an outside AI provider, so nothing goes to it before the person agrees.
+    // Maia's replies are written by an outside AI provider, so nothing goes to it before the person agrees.
     if (requireConsent && !LID.getPrefs(store.rows('Users')[0]).aiConsent) {
-      return send(res, 403, { error: 'MAIA needs your permission before your words are sent to the AI that writes its replies.', code: 'ai_consent' });
+      return send(res, 403, { error: 'Maia needs your permission before your words are sent to the AI that writes its replies.', code: 'ai_consent' });
     }
     const mode = args.mode || 'chat';
     // Finding the small step already agreed in the conversation is the app's own housekeeping: it doesn't count.
+    // Maia's openers have their own roomy cap, so moving around the app never uses up the person's replies.
+    const kind = mode === 'open' ? 'open' : 'reply';
     const counted = mode !== 'step';
-    const limit = counted ? allowCoach(auth.user.id) : '';
+    const limit = counted ? allowCoach(auth.user.id, kind) : '';
     if (limit) {
+      const u = usage(auth.user.id);
       return send(res, 429, { error: limit === 'hour'
-        ? "You've reached the hourly limit for coaching. Take a breath and come back in a little while; what you wrote is kept so you can send it then."
-        : "You've reached today's limit for coaching. Let today's reflections settle; what you wrote is kept, and MAIA will be here tomorrow.", code: 'limit' });
+        ? "You've reached the hourly limit for coaching. Take a breath; what you wrote is kept so you can send it then. Saving, editing your design and small steps all still work."
+        : "You've reached today's limit for coaching. Let today's reflections settle; what you wrote is kept, and Maia will be here tomorrow.", code: 'limit', resetAt: limit === 'hour' ? u.resetAt : '' });
     }
     let prepared;
     try {
       prepared = run(() => LID.coachPrepare(store, args));
       await flush(auth.token, store);
     } catch (e) {
-      if (counted) refundCoach(auth.user.id);
+      if (counted) refundCoach(auth.user.id, kind);
       throw e;
     }
     // From here on the person's message is saved; the stream tells the app so.
@@ -212,16 +255,16 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
           result = run(() => LID.coachRecord(store, args, prepared, r.text, { cut: r.cut }));
           break;
         } catch (e) {
-          // A review whose answer couldn't be read is asked for once more before giving up.
-          if (mode !== 'review' || attempt >= 1) throw e;
+          // A review or decision card whose answer couldn't be read is asked for once more before giving up.
+          if ((mode !== 'review' && mode !== 'card') || attempt >= 1) throw e;
         }
       }
       await flush(auth.token, store);
-      line({ t: 'done', result: JSON.parse(JSON.stringify(result)) });
+      line({ t: 'done', result: JSON.parse(JSON.stringify(result)), usage: usage(auth.user.id) });
     } catch (e) {
-      if (counted) refundCoach(auth.user.id);
+      if (counted) refundCoach(auth.user.id, kind);
       if (e.status >= 500 && !e.partial) console.error(new Date().toISOString(), 'coach', mode, e.message);
-      line({ t: 'error', error: e.message || 'MAIA could not answer just now.' });
+      line({ t: 'error', error: e.message || 'Maia could not answer just now.' });
     } finally {
       if (beat) clearInterval(beat);
     }
@@ -234,7 +277,11 @@ function createApp({ supabase, ask, config, engine = loadEngine(), now = Date.no
       if (req.method === 'GET' && url.pathname === '/healthz') return send(res, 200, { ok: true });
       if (req.method === 'GET' && url.pathname === '/config.js') {
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end('window.LID_CONFIG = ' + JSON.stringify({ supabaseUrl: config.supabaseUrl || '', supabaseAnonKey: config.supabaseAnonKey || '' }) + ';\n');
+        return res.end('window.LID_CONFIG = ' + JSON.stringify({ supabaseUrl: config.supabaseUrl || '', supabaseAnonKey: config.supabaseAnonKey || '', otpLength: config.otpLength || 8, otpMinutes: config.otpMinutes || 60 }) + ';\n');
+      }
+      if (req.method === 'GET' && (url.pathname === '/favicon.svg' || url.pathname === '/favicon.ico')) {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' });
+        return res.end(fs.readFileSync(path.join(ROOT, 'assets', 'icon.svg')));
       }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         res.writeHead(200, {

@@ -1,5 +1,5 @@
 // What a person sees when things go wrong, in a real browser against the real server and the stand-in Supabase and
-// Claude: a message that never reached MAIA is kept to send again (even after a reload), a conversation that fails to
+// Claude: a message that never reached Maia is kept to send again (even after a reload), a conversation that fails to
 // open says so with Try again, an unfinished draft is flagged before saving, and ending a session offers the step
 // agreed in the conversation. Screenshots land in test/shots/.
 'use strict';
@@ -68,7 +68,7 @@ const UID = '55555555-5555-4555-8555-555555555555';
   await pg.fill('#msg', 'Saying no to late meetings would change everything.');
   await pg.click('#compose button[type=submit]');
   await pg.waitForSelector('.msg.unsent');
-  ok(/Not sent yet/.test(await pg.textContent('.msg.unsent')) && /Saying no to late meetings/.test(await pg.textContent('.msg.unsent')), 'a message that never reached MAIA stays on screen, marked "Not sent yet"');
+  ok(/Not sent yet/.test(await pg.textContent('.msg.unsent')) && /Saying no to late meetings/.test(await pg.textContent('.msg.unsent')), 'a message that never reached Maia stays on screen, marked "Not sent yet"');
   ok(/could not be reached|dropped/.test(await pg.textContent('.coach-err')), 'with a plain message about the connection');
   await pg.screenshot({ path: path.join(SHOTS, 'R1-unsent.png') });
   await pg.unroute('**/api/coach');
@@ -78,7 +78,7 @@ const UID = '55555555-5555-4555-8555-555555555555';
   await pg.click('[data-act=resend]');
   await pg.waitForFunction(() => !document.querySelector('.msg.unsent') && !document.getElementById('pending'), null, { timeout: 15000 });
   const sent = (await db.query(`select count(*)::int n from public.messages where content = 'Saying no to late meetings would change everything.'`)).rows[0].n;
-  ok(sent === 1 && /Take your time/.test(await pg.textContent('#stream .msg.coach:last-of-type')), 'Send again delivers it once, and MAIA answers it');
+  ok(sent === 1 && /Take your time/.test(await pg.textContent('#stream .msg.coach:last-of-type')), 'Send again delivers it once, and Maia answers it');
 
   // 2. A conversation that can't be opened says so, with Try again.
   await pg.route('**/api/getMessages', (r) => r.abort('connectionreset'));
@@ -116,7 +116,7 @@ const UID = '55555555-5555-4555-8555-555555555555';
   await pg.waitForFunction(() => !document.getElementById('pending') && !document.querySelector('#compose button[disabled]'), null, { timeout: 15000 });
   await pg.click('[data-act=endSession]');
   await pg.waitForFunction(() => /walk after dinner/.test((document.getElementById('cm-text') || {}).value || ''), null, { timeout: 15000 });
-  ok(/from your conversation/.test(await pg.textContent('#cm-hint')), 'ending a session fills in the small step agreed with MAIA, and says where it came from');
+  ok(/from your conversation/.test(await pg.textContent('#cm-hint')), 'ending a session fills in the small step agreed with Maia, and says where it came from');
   await pg.waitForTimeout(700);
   await pg.screenshot({ path: path.join(SHOTS, 'R3-small-step.png') });
 
