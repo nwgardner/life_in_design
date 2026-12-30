@@ -39,7 +39,7 @@ function api(action, args) {
 function coach_(a) {
   var d = driver_();
   var prepared = withLock_(function () { return LID.coachPrepare(d, a); });
-  var text = callClaude_(prepared.system, prepared.messages, a.mode === 'review' ? 2400 : a.mode === 'draft' ? 700 : 900);
+  var text = callClaude_(prepared.system, prepared.messages, a.mode === 'review' ? 8000 : a.mode === 'draft' ? 1800 : a.mode === 'step' ? 200 : 1400);
   var d2 = driver_();
   return clean_(withLock_(function () { return LID.coachRecord(d2, a, prepared, text); }));
 }

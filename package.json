@@ -7,7 +7,7 @@
     "build": "node build.js 1wv_mxigQ2TIDVD6A5f_RVVI7IW5m7ZLdEBsMjPSGYYU && node scripts/build_schema.js",
     "start": "node server/index.js",
     "test": "node scripts/check_migrations.js && node test/gas_sim.js && node test/db_test.js && node test/server_test.js",
-    "test:ui": "node test/hosted_ui_test.js && node test/app_bundle_test.js && node test/mobile_test.js",
+    "test:ui": "node test/hosted_ui_test.js && node test/app_bundle_test.js && node test/mobile_test.js && node test/reliability_ui_test.js",
     "db:migration": "node scripts/new_migration.js",
     "build:app": "npm run build && node scripts/build_app.js",
     "ios": "npm run build:app && npx cap sync ios && npx cap open ios",

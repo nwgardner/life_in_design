@@ -182,7 +182,7 @@ st = api('getState',{ userId });
 assert(st.journal.length===1 && !JSON.stringify(sheets.Journal.data).includes('PRIVATE'), 'erasing a journal entry removes its text from the Sheet');
 // review
 const rv = api('coach',{ userId, sessionId, context:'iterate', mode:'review' });
-assert(lastBody.max_tokens===2400, 'review uses the larger budget');
+assert(lastBody.max_tokens===8000, 'review uses the larger budget');
 assert(rv.review && rv.review.Traced==='1' && rv.review.Total==='3', 'review stored with trace score 1/3');
 st = api('getState',{ userId });
 const recs = st.recs;

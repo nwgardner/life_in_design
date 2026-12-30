@@ -541,7 +541,7 @@ language sql stable security invoker set search_path = '' as $$
     'parked_problems', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.parked_problems t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'commitments', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.commitments t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'sessions', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.sessions t where t.user_id = (select auth.uid())), '[]'::jsonb),
-    'messages', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.messages t where t.user_id = (select auth.uid()) and t.context = ctx), '[]'::jsonb),
+    'messages', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.messages t where t.user_id = (select auth.uid()) and (t.context = ctx or t.seq in (select m.seq from public.messages m where m.user_id = (select auth.uid()) and m.context <> ctx and m.content not like '[note]%' order by m.seq desc limit 24))), '[]'::jsonb),
     'assessments', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.assessments t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'journal_entries', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.journal_entries t where t.user_id = (select auth.uid())), '[]'::jsonb),
     'growth_items', coalesce((select jsonb_agg(to_jsonb(t) - 'seq' - 'inserted_at' order by t.seq) from public.growth_items t where t.user_id = (select auth.uid())), '[]'::jsonb),
